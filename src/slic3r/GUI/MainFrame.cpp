@@ -23,7 +23,10 @@
 #include "slic3r/GUI/Monitor.hpp"
 #include "slic3r/GUI/PrinterWebView.hpp"
 #include "slic3r/GUI/MultiMachinePage.hpp"
+#include "slic3r/GUI/OrcaPodFarmPanel.hpp"
 #include "slic3r/GUI/CalibrationPanel.hpp"
+#include "slic3r/Utils/OrcaPodEngine.hpp"
+#include <wx/msgdlg.h>
 #include "slic3r/GUI/ReleaseNote.hpp"
 #include "slic3r/GUI/GUI.hpp"
 #include <vector>
@@ -1337,6 +1340,7 @@ void MainFrame::shutdown()
 {
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "MainFrame::shutdown enter";
     m_idle.stop();
+    Slic3r::OrcaPod::Engine::instance().stop();
     if (ProjectPanel* project = ProjectPanel::if_built())
         project->shutdown();
     m_plugin_pages.shutdown();
@@ -1628,6 +1632,11 @@ void MainFrame::init_tabpanel() {
         // TODO: change the bitmap
         m_tabpanel->AddPage(TAB_ID_MULTI_DEVICE, m_multi_machine_page, _L("Multi-device"), "tab_multi_active");
     }
+
+    Slic3r::OrcaPod::Engine::instance().start_async();
+    m_orcapod_farm_page = new LazyPage<OrcaPodFarmPanel>(m_tabpanel, TAB_ID_ORCAPOD_FARM, -1);
+    m_lazy_pages.push_back(m_orcapod_farm_page);
+    m_tabpanel->AddPage(TAB_ID_ORCAPOD_FARM, m_orcapod_farm_page, wxString::FromUTF8("OrcaPod Farm"), "tab_multi_active");
 
     m_project_page = new LazyPage<ProjectPanel>(m_tabpanel, TAB_ID_PROJECT, 60);
     m_lazy_pages.push_back(m_project_page);
@@ -2198,6 +2207,7 @@ const char* print_select_type_key(MainFrame::PrintSelectType type)
     case MainFrame::eSendToPrinter:       return "send_to_printer";
     case MainFrame::eSendToPrinterAll:    return "send_to_printer_all";
     case MainFrame::ePrintMultiMachine:   return "print_multi_machine";
+    case MainFrame::eSendOrcaPodFarm:     return "orcapod_farm_slice";
     case MainFrame::eUploadGcode:         break; // Orca: no dropdown entry, never selectable
     }
     return "";
@@ -2216,6 +2226,7 @@ wxString print_select_type_label(MainFrame::PrintSelectType type)
     case MainFrame::eSendToPrinter:       return _L("Send");
     case MainFrame::eSendToPrinterAll:    return _L("Send all");
     case MainFrame::ePrintMultiMachine:   return _L("Send to Multi-device");
+    case MainFrame::eSendOrcaPodFarm:     return wxString::FromUTF8("Farm Slice & Stage");
     case MainFrame::eUploadGcode:         break; // Orca: no dropdown entry, never selectable
     }
     return _L("Print plate");
@@ -2230,6 +2241,7 @@ std::vector<MainFrame::PrintSelectType> MainFrame::available_print_actions() con
 
     if (preset_bundle && !preset_bundle->is_bbl_vendor() && !use_printer_agents) {
         // ThirdParty actions
+        actions.push_back(eSendOrcaPodFarm);
         actions.push_back(eSendGcode);
         // Orca: when the printer accepts a .gcode.3mf (the "Support 3MF as gcode" option),
         // also offer exporting the sliced .gcode.3mf bundle
@@ -2252,6 +2264,7 @@ std::vector<MainFrame::PrintSelectType> MainFrame::available_print_actions() con
         support_print_all = host_type_opt != nullptr && host_type_opt->value == PrintHostType::htSimplyPrint;
     }
 
+    actions.push_back(eSendOrcaPodFarm);
     actions.push_back(ePrintPlate);
     if (support_print_all)
         actions.push_back(ePrintAll);
@@ -2310,7 +2323,7 @@ wxBoxSizer* MainFrame::create_side_tools()
     wxBoxSizer* sizer = new wxBoxSizer(wxHORIZONTAL);
 
     m_slice_select = eSlicePlate;
-    m_print_select = ePrintPlate;
+    m_print_select = eSendOrcaPodFarm;
 
     auto slice_panel = new wxPanel(this,wxID_ANY,wxDefaultPosition,wxDefaultSize);
     auto print_panel = new wxPanel(this,wxID_ANY,wxDefaultPosition,wxDefaultSize);
@@ -2319,7 +2332,7 @@ wxBoxSizer* MainFrame::create_side_tools()
 
     m_slice_btn = new SideButton(slice_panel, _L("Slice plate"), "");
     m_slice_option_btn = new SideButton(slice_panel, "", "sidebutton_dropdown", 0, 14);
-    m_print_btn = new SideButton(print_panel, _L("Print plate"), "");
+    m_print_btn = new SideButton(print_panel, print_select_type_label(eSendOrcaPodFarm), "");
     m_print_option_btn = new SideButton(print_panel, "", "sidebutton_dropdown", 0, 14);
 
     // Orca: restore the last used print/export action if the user opted to remember it
@@ -2448,6 +2461,8 @@ wxBoxSizer* MainFrame::create_side_tools()
                 wxPostEvent(m_plater, SimpleEvent(EVT_GLTOOLBAR_SEND_TO_PRINTER));
             else if (m_print_select == eSendToPrinterAll)
                 wxPostEvent(m_plater, SimpleEvent(EVT_GLTOOLBAR_SEND_TO_PRINTER_ALL));
+            else if (m_print_select == eSendOrcaPodFarm)
+                send_current_plate_to_orcapod_farm(true);
             /* else if (m_print_select == ePrintMultiMachine)
                  wxPostEvent(m_plater, SimpleEvent(EVT_GLTOOLBAR_PRINT_MULTI_MACHINE));*/
         });
@@ -2653,6 +2668,11 @@ bool MainFrame::get_enable_print_status()
         }
         enable = enable && !is_all_plates;
     }
+    else if (m_print_select == eSendOrcaPodFarm)
+    {
+        enable = (current_plate != nullptr && !m_plater->only_gcode_mode() &&
+                  (current_plate->can_slice() || current_plate->is_slice_result_valid()));
+    }
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": m_print_select %1%, enable= %2% ")%m_print_select %enable;
 
@@ -2720,7 +2740,7 @@ void MainFrame::update_slice_print_status(SlicePrintEventType event, bool can_sl
         if (m_slice_select == eSlicePlate)
             enable_slice = false;
     }
-    if (!can_print)
+    if (!can_print && m_print_select != eSendOrcaPodFarm)
         enable_print = false;
 
 
@@ -3105,6 +3125,12 @@ void MainFrame::init_menubar_as_editor()
             publish_handler, "", nullptr,
             [this](){return can_export_model(); }, this);
 #endif
+
+        append_menu_item(fileMenu, wxID_ANY,
+            wxString::FromUTF8("Farm Slice && Stage\tCtrl+Shift+F"),
+            wxString::FromUTF8("Slice & stage current plate across all capable printers in OrcaPod Farm"),
+            [this](wxCommandEvent&) { send_current_plate_to_orcapod_farm(true); }, "", nullptr,
+            [this]() { return can_export_model(); }, this);
 
 
         fileMenu->AppendSeparator();
@@ -4462,17 +4488,83 @@ void MainFrame::set_print_button_to_default(PrintSelectType select_type)
     PrintSelectType remembered;
     if (get_remembered_print_select(remembered))
         select_type = remembered;
+    else
+        select_type = eSendOrcaPodFarm;
 
     if (select_type == eUploadGcode)
         return; // unsupported: no dropdown entry exists for this action
 
     m_print_btn->SetLabel(print_select_type_label(select_type));
     m_print_select = select_type;
-    // get_enable_print_status() already applies can_send_gcode() to the actions that need it
-    if (m_print_enable)
-        m_print_enable = get_enable_print_status();
+    m_print_enable = get_enable_print_status();
     m_print_btn->Enable(m_print_enable);
     this->Layout();
+}
+
+void MainFrame::send_current_plate_to_orcapod_farm(bool auto_slice)
+{
+    if (m_plater == nullptr)
+        return;
+
+    m_plater->exit_gizmo();
+    m_plater->update(true, true);
+
+    std::string raw_name;
+    {
+        const wxString proj = m_plater->get_project_filename(".3mf");
+        if (!proj.IsEmpty())
+            raw_name = std::string(proj.ToUTF8().data());
+    }
+    if (raw_name.empty())
+        raw_name = "OrcaPod_Plate.3mf";
+
+    boost::filesystem::path raw_path(raw_name);
+    std::string stem = raw_path.stem().string();
+    if (stem.empty())
+        stem = "OrcaPod_Plate";
+
+    const boost::filesystem::path tmp_export =
+        boost::filesystem::temp_directory_path() / ("orcapod_stage_" + raw_path.filename().string());
+
+    if (!m_plater->export_3mf_copy(tmp_export)) {
+        wxMessageBox(
+            wxString::FromUTF8("Failed to export plate .3mf for OrcaPod Farm. Add a model to the plate first."),
+            wxString::FromUTF8("OrcaPod Farm"),
+            wxOK | wxICON_ERROR,
+            this);
+        return;
+    }
+
+    if (m_tabpanel != nullptr)
+        m_tabpanel->SelectPageByName(TAB_ID_ORCAPOD_FARM);
+
+    if (OrcaPodFarmPanel* panel = OrcaPodFarmPanel::ensure()) {
+        panel->set_banner_status("Sending '" + stem + "' to OrcaPod Farm...");
+        panel->navigate_to_tab("slice");
+    }
+
+    Slic3r::OrcaPod::Engine::instance().ingest_plate_async(
+        tmp_export,
+        stem,
+        auto_slice,
+        [stem](const Slic3r::OrcaPod::IngestResult& res) {
+            if (wxTheApp == nullptr)
+                return;
+            wxTheApp->CallAfter([res, stem]() {
+                if (OrcaPodFarmPanel* panel = OrcaPodFarmPanel::if_built()) {
+                    if (res.ok) {
+                        panel->set_banner_status("OrcaPod Farm: slicing & staging '" + stem + "'");
+                        panel->navigate_to_tab("slice");
+                    } else {
+                        panel->set_banner_status("OrcaPod Farm upload error: " + res.error_message);
+                        wxMessageBox(
+                            wxString::FromUTF8("OrcaPod Farm ingest failed: " + res.error_message),
+                            wxString::FromUTF8("OrcaPod Farm"),
+                            wxOK | wxICON_ERROR);
+                    }
+                }
+            });
+        });
 }
 
 void MainFrame::add_to_recent_projects(const wxString& filename)

@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/main.tsx","./src/api/client.ts","./src/api/types.ts","./src/components/cameramodal.tsx","./src/components/layout.tsx","./src/components/slotswapmodal.tsx","./src/pages/localfilespage.tsx","./src/pages/matrixpage.tsx","./src/pages/monitorpage.tsx","./src/pages/settingspage.tsx","./src/pages/slicestagepage.tsx"],"version":"5.9.3"}

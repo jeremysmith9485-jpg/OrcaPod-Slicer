@@ -1,0 +1,346 @@
+name: Build OrcaPod Slicer (Windows + Linux)
+
+on:
+  push:
+    branches:
+      - orcapod-main
+  workflow_dispatch:
+
+concurrency:
+  group: orcapod-slicer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deps_linux:
+    name: Deps Linux x86_64
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc || true
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          lfs: 'false'
+
+      - name: Check deps cache
+        id: deps_cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/deps/build/OrcaSlicer_dep
+          key: linux-clang-orcapod-deps-${{ hashFiles('deps/**') }}
+
+      - uses: lukka/get-cmake@latest
+        if: steps.deps_cache.outputs.cache-hit != 'true'
+        with:
+          cmakeVersion: "~4.3.0"
+
+      - name: Install Linux apt dependencies
+        if: steps.deps_cache.outputs.cache-hit != 'true'
+        uses: ./.github/actions/apt-install-deps
+
+      - name: Build Linux dependencies
+        if: steps.deps_cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          mkdir -p ${{ github.workspace }}/deps/build/destdir
+          ./build_linux.sh -drlL
+
+  build_linux:
+    name: Build OrcaPod Slicer Linux x86_64
+    needs: deps_linux
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc || true
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          lfs: 'false'
+
+      - name: Restore Linux deps cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ github.workspace }}/deps/build/OrcaSlicer_dep
+          key: linux-clang-orcapod-deps-${{ hashFiles('deps/**') }}
+          fail-on-cache-miss: true
+
+      - uses: lukka/get-cmake@latest
+        with:
+          cmakeVersion: "~4.3.0"
+
+      - name: Install Linux apt dependencies
+        uses: ./.github/actions/apt-install-deps
+
+      - name: Setup Node for OrcaPod UI
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Python for OrcaPod Engine
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build bundled OrcaPod Farm Engine (Linux)
+        shell: bash
+        run: |
+          cd orcapod-farm/frontend
+          npm ci || npm install
+          npm run build
+          cd ../..
+          python3 -m venv /tmp/orcapod-venv
+          /tmp/orcapod-venv/bin/pip install --upgrade pip
+          /tmp/orcapod-venv/bin/pip install -r orcapod-farm/backend/requirements.txt pyinstaller
+          /tmp/orcapod-venv/bin/python -m PyInstaller \
+            --noconfirm --clean --onedir --name orcapod-server \
+            --distpath /tmp/orcapod-engine-dist \
+            --workpath /tmp/orcapod-engine-work \
+            --specpath /tmp/orcapod-engine-spec \
+            --paths orcapod-farm/backend \
+            --add-data "${PWD}/orcapod-farm/frontend/dist:frontend_dist" \
+            --hidden-import uvicorn.logging \
+            --hidden-import uvicorn.loops \
+            --hidden-import uvicorn.loops.auto \
+            --hidden-import uvicorn.protocols \
+            --hidden-import uvicorn.protocols.http \
+            --hidden-import uvicorn.protocols.http.auto \
+            --hidden-import uvicorn.protocols.websockets \
+            --hidden-import uvicorn.protocols.websockets.auto \
+            --hidden-import uvicorn.lifespan \
+            --hidden-import uvicorn.lifespan.on \
+            --hidden-import sqlalchemy.dialects.sqlite \
+            --hidden-import sqlalchemy.sql.default_comparator \
+            --hidden-import multipart \
+            --hidden-import python_multipart \
+            --hidden-import anyio._backends._asyncio \
+            --hidden-import httpx \
+            --hidden-import websockets \
+            --hidden-import paho.mqtt.client \
+            orcapod-farm/server_entry.py
+          rm -rf /tmp/orcapod-engine-dist/orcapod-engine
+          mv /tmp/orcapod-engine-dist/orcapod-server /tmp/orcapod-engine-dist/orcapod-engine
+          chmod +x /tmp/orcapod-engine-dist/orcapod-engine/orcapod-server
+
+      - name: Build OrcaPod Slicer C++ AppImage
+        shell: bash
+        run: |
+          ./build_linux.sh -islL
+          ./scripts/check_appimage_libs.sh ./build/package ./build/package/bin/orca-slicer
+
+      - name: Inject preset caches & OrcaPod Engine into AppImage
+        shell: bash
+        run: |
+          raw_appimage=$(find build -maxdepth 1 -name "OrcaSlicer_Linux*.AppImage" | head -1)
+          test -n "$raw_appimage"
+          chmod +x "$raw_appimage"
+          "$raw_appimage" --appimage-extract
+          ./scripts/build_preset_cache.sh -b build build/package/resources/profiles squashfs-root/resources/profiles
+          rm -rf squashfs-root/resources/orcapod-engine
+          cp -r /tmp/orcapod-engine-dist/orcapod-engine squashfs-root/resources/orcapod-engine
+          chmod +x squashfs-root/resources/orcapod-engine/orcapod-server
+          for f in squashfs-root/*.desktop; do
+            if [ -f "$f" ]; then
+              sed -i 's/^Name=.*/Name=OrcaPod Slicer/' "$f"
+            fi
+          done
+          chmod -R a+rX squashfs-root
+          appimagetool=$(find build -name "appimagetool.AppImage" | head -1)
+          test -n "$appimagetool"
+          out_appimage="./build/OrcaPod-Slicer-2.5.3-Linux-Ubuntu2404-x86_64.AppImage"
+          ARCH=$(uname -m) "$appimagetool" --appimage-extract-and-run squashfs-root "$out_appimage"
+          chmod +x "$out_appimage"
+          rm -rf squashfs-root
+
+      - name: Upload Linux AppImage Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OrcaPod-Slicer-Linux-x86_64
+          path: ./build/OrcaPod-Slicer-2.5.3-Linux-Ubuntu2404-x86_64.AppImage
+          if-no-files-found: error
+
+  deps_windows:
+    name: Deps Windows x64
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          lfs: 'false'
+
+      - name: Check Windows deps cache
+        id: deps_cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/deps/build/OrcaSlicer_dep
+          key: windows-x64-clang-orcapod-deps-${{ hashFiles('deps/**') }}
+
+      - uses: lukka/get-cmake@latest
+        if: steps.deps_cache.outputs.cache-hit != 'true'
+        with:
+          cmakeVersion: "~4.3.0"
+
+      - name: Setup MSBuild
+        if: steps.deps_cache.outputs.cache-hit != 'true'
+        uses: microsoft/setup-msbuild@v3
+
+      - name: Build Windows dependencies
+        if: steps.deps_cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          choco install -y strawberryperl
+          $deps = "${{ github.workspace }}/deps/build".Replace('\', '/')
+          .\build_win.bat -d --arch x64 --deps-dir $deps -l -x
+
+  build_windows:
+    name: Build OrcaPod Slicer Windows x64
+    needs: deps_windows
+    runs-on: windows-latest
+    env:
+      NSIS_VERSION: '3.13'
+      NSIS_SHA256: BA63DFFC4410EE89193E1CB5A41989991BD77C61068DA17E3156D136B7B0B3D8
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          lfs: 'false'
+
+      - name: Restore Windows deps cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ github.workspace }}/deps/build/OrcaSlicer_dep
+          key: windows-x64-clang-orcapod-deps-${{ hashFiles('deps/**') }}
+          fail-on-cache-miss: true
+
+      - uses: lukka/get-cmake@latest
+        with:
+          cmakeVersion: "~4.3.0"
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v3
+
+      - name: Install portable NSIS
+        shell: pwsh
+        run: |
+          $nsisDir = Join-Path $env:RUNNER_TEMP 'nsis'
+          $makensis = Join-Path $nsisDir 'makensis.exe'
+          if (-not (Test-Path $makensis)) {
+            $zip = Join-Path $env:RUNNER_TEMP "nsis-$env:NSIS_VERSION.zip"
+            curl.exe -fsSL --retry 5 --retry-all-errors --retry-delay 15 -o $zip "https://downloads.sourceforge.net/project/nsis/NSIS%203/$env:NSIS_VERSION/nsis-$env:NSIS_VERSION.zip"
+            if ($LASTEXITCODE -ne 0) { throw "NSIS $env:NSIS_VERSION download failed." }
+            if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $env:NSIS_SHA256) {
+              throw "NSIS $env:NSIS_VERSION archive does not match its pinned SHA256."
+            }
+            Expand-Archive $zip $env:RUNNER_TEMP
+            Move-Item (Join-Path $env:RUNNER_TEMP "nsis-$env:NSIS_VERSION") $nsisDir
+          }
+          & $makensis /VERSION
+          $nsisDir | Out-File -Append -FilePath $env:GITHUB_PATH -Encoding utf8
+
+      - name: Setup Node for OrcaPod UI
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Python for OrcaPod Engine
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build bundled OrcaPod Farm Engine (Windows)
+        shell: pwsh
+        run: |
+          Push-Location orcapod-farm\frontend
+          npm install
+          npm run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+
+          python -m venv "$env:RUNNER_TEMP\orcapod-venv"
+          $vpy = "$env:RUNNER_TEMP\orcapod-venv\Scripts\python.exe"
+          & $vpy -m pip install --upgrade pip
+          & $vpy -m pip install -r orcapod-farm\backend\requirements.txt pyinstaller
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $feDist = (Resolve-Path "orcapod-farm\frontend\dist").Path
+          $beDir = (Resolve-Path "orcapod-farm\backend").Path
+          & $vpy -m PyInstaller `
+            --noconfirm --clean --onedir --name orcapod-server `
+            --distpath "$env:RUNNER_TEMP\orcapod-engine-dist" `
+            --workpath "$env:RUNNER_TEMP\orcapod-engine-work" `
+            --specpath "$env:RUNNER_TEMP\orcapod-engine-spec" `
+            --paths $beDir `
+            --add-data "$feDist;frontend_dist" `
+            --hidden-import uvicorn.logging `
+            --hidden-import uvicorn.loops `
+            --hidden-import uvicorn.loops.auto `
+            --hidden-import uvicorn.protocols `
+            --hidden-import uvicorn.protocols.http `
+            --hidden-import uvicorn.protocols.http.auto `
+            --hidden-import uvicorn.protocols.websockets `
+            --hidden-import uvicorn.protocols.websockets.auto `
+            --hidden-import uvicorn.lifespan `
+            --hidden-import uvicorn.lifespan.on `
+            --hidden-import sqlalchemy.dialects.sqlite `
+            --hidden-import sqlalchemy.sql.default_comparator `
+            --hidden-import multipart `
+            --hidden-import python_multipart `
+            --hidden-import anyio._backends._asyncio `
+            --hidden-import httpx `
+            --hidden-import websockets `
+            --hidden-import paho.mqtt.client `
+            orcapod-farm\server_entry.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $target = "$env:RUNNER_TEMP\orcapod-engine-dist\orcapod-engine"
+          if (Test-Path $target) { Remove-Item -Recurse -Force $target }
+          Move-Item "$env:RUNNER_TEMP\orcapod-engine-dist\orcapod-server" $target
+
+      - name: Build OrcaPod Slicer C++ (Windows x64)
+        shell: pwsh
+        run: |
+          $deps = "${{ github.workspace }}/deps/build".Replace('\', '/')
+          .\build_win.bat -s -i --arch x64 --build-dir build --deps-dir $deps -l -x
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build preset cache & bundle OrcaPod Engine
+        shell: pwsh
+        run: |
+          cmd /c 'scripts\build_preset_cache.bat --prune-source "build" "resources\profiles" "build\OrcaSlicer\resources\profiles"'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $srcEngine = "$env:RUNNER_TEMP\orcapod-engine-dist\orcapod-engine"
+          foreach ($dstParent in @("resources", "build\OrcaSlicer\resources")) {
+            $dst = Join-Path $dstParent "orcapod-engine"
+            if (Test-Path $dst) { Remove-Item -Recurse -Force $dst }
+            Copy-Item -Recurse -Force $srcEngine $dst
+          }
+
+      - name: Package Windows NSIS Installer & Portable ZIP
+        shell: pwsh
+        run: |
+          Push-Location build
+          cpack -G NSIS
+          if ($LASTEXITCODE -ne 0) {
+            Get-Content _CPack_Packages\*\NSIS\NSISOutput.log -Tail 80 -ErrorAction SilentlyContinue
+            exit 1
+          }
+          Pop-Location
+          $nsisOut = Get-ChildItem "build\OrcaPod_Slicer_Windows_Installer_*.exe" | Select-Object -First 1
+          if (-not $nsisOut) { throw "Missing NSIS installer output." }
+          Copy-Item -Force $nsisOut.FullName "build\OrcaPod-Slicer-Setup-2.5.3-win64.exe"
+          Push-Location build
+          & "C:\Program Files\7-Zip\7z.exe" a -tzip "OrcaPod-Slicer-2.5.3-win64-portable.zip" "OrcaSlicer"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+
+      - name: Upload Windows Installer & Portable ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: OrcaPod-Slicer-Windows-x64
+          path: |
+            build/OrcaPod-Slicer-Setup-2.5.3-win64.exe
+            build/OrcaPod-Slicer-2.5.3-win64-portable.zip
+          if-no-files-found: error

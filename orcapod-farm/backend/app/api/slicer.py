@@ -1,0 +1,526 @@
+"""Projects, capability matching, headless slicing, artifact download, and staged files endpoints."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import tempfile
+import threading
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile, status
+from fastapi.responses import FileResponse
+from sqlalchemy import select
+from sqlalchemy.orm import Session, joinedload
+
+from app.config import Settings
+from app.db.database import get_db
+from app.db.models import (
+    Printer,
+    PrinterFile,
+    PrinterProfile,
+    PrinterSlot,
+    Project,
+    SliceBatch,
+    SlicedArtifact,
+    Spool,
+)
+from app.schemas import (
+    CapabilityPreviewRequest,
+    CapabilityPreviewResponse,
+    Extracted3mfIntentRead,
+    InboxScanResponse,
+    MaterialRequirementsRead,
+    PrinterCapabilityItem,
+    ProcessOverridesSchema,
+    ProjectRead,
+    SliceBatchCreateRequest,
+    SliceBatchRead,
+    SlicedArtifactRead,
+    StagedPrinterFileRead,
+)
+from app.slicer.inbox import create_project_from_file, scan_inbox_directory
+from app.slicer.matcher import evaluate_fleet_capabilities
+from app.slicer.project_3mf import extract_3mf_project_intent
+from app.slicer.runner import execute_slice_batch, safe_slug
+
+router = APIRouter(tags=["slicer"])
+
+
+def _get_settings(request: Request) -> Settings:
+    return request.app.state.settings
+
+
+def _printer_has_material(printer: Printer, target_material: str | None, filament_id: int | None) -> bool:
+    if not target_material and filament_id is None:
+        return True
+    target_lower = (target_material or "").strip().lower()
+    for slot in printer.slots:
+        if slot.spool is None:
+            continue
+        if filament_id is not None and slot.spool.filament_id == filament_id:
+            return True
+        if target_lower and slot.spool.filament.material.strip().lower() == target_lower:
+            return True
+    return False
+
+
+def _serialize_staged_file(pf: PrinterFile) -> StagedPrinterFileRead:
+    artifact = pf.artifact
+    batch = artifact.batch if artifact else None
+    target_material = batch.target_material if batch else None
+    filament_id = batch.filament_id if batch else None
+    printer = pf.printer
+
+    return StagedPrinterFileRead(
+        id=pf.id,
+        printer_id=pf.printer_id,
+        printer_name=printer.name,
+        adapter_type=printer.adapter_type,
+        printer_bed_clear=printer.bed_clear,
+        artifact_id=pf.artifact_id,
+        artifact_filename=artifact.artifact_filename if artifact else Path(pf.remote_path).name,
+        target_material=target_material,
+        remote_path=pf.remote_path,
+        file_size_bytes=pf.file_size_bytes,
+        upload_status=pf.upload_status,
+        verified_on_printer=pf.verified_on_printer,
+        estimated_seconds=artifact.estimated_seconds if artifact else None,
+        filament_grams=artifact.filament_grams if artifact else None,
+        filament_matches=_printer_has_material(printer, target_material, filament_id),
+        uploaded_at=pf.uploaded_at,
+    )
+
+
+def _serialize_batch(db: Session, batch: SliceBatch) -> SliceBatchRead:
+    overrides_dict: dict = {}
+    if batch.process_overrides_json:
+        try:
+            overrides_dict = json.loads(batch.process_overrides_json)
+        except json.JSONDecodeError:
+            overrides_dict = {}
+
+    artifacts_read = [
+        SlicedArtifactRead(
+            id=art.id,
+            batch_id=art.batch_id,
+            printer_profile_id=art.printer_profile_id,
+            profile_slug=art.printer_profile.slug,
+            profile_name=art.printer_profile.name,
+            nozzle_diameter=art.nozzle_diameter,
+            output_format=art.output_format,
+            artifact_filename=art.artifact_filename,
+            has_thumbnail=bool(art.thumbnail_path and Path(art.thumbnail_path).exists()),
+            estimated_seconds=art.estimated_seconds,
+            filament_grams=art.filament_grams,
+            file_size_bytes=art.file_size_bytes,
+            status=art.status,
+            error_message=art.error_message,
+            slice_duration_ms=art.slice_duration_ms,
+            created_at=art.created_at,
+        )
+        for art in sorted(batch.artifacts, key=lambda a: a.id)
+    ]
+
+    artifact_ids = [a.id for a in batch.artifacts]
+    staged_files: list[StagedPrinterFileRead] = []
+    if artifact_ids:
+        pf_rows = list(
+            db.scalars(
+                select(PrinterFile)
+                .options(
+                    joinedload(PrinterFile.printer)
+                    .joinedload(Printer.slots)
+                    .joinedload(PrinterSlot.spool)
+                    .joinedload(Spool.filament),
+                    joinedload(PrinterFile.artifact).joinedload(SlicedArtifact.batch),
+                )
+                .where(PrinterFile.artifact_id.in_(artifact_ids))
+                .order_by(PrinterFile.id)
+            )
+            .unique()
+            .all()
+        )
+        staged_files = [_serialize_staged_file(pf) for pf in pf_rows]
+
+    return SliceBatchRead(
+        id=batch.id,
+        project_id=batch.project_id,
+        project_name=batch.project.name,
+        filament_id=batch.filament_id,
+        target_material=batch.target_material,
+        nozzle_diameter=batch.nozzle_diameter,
+        color_count=batch.color_count,
+        overrides=ProcessOverridesSchema(**overrides_dict),
+        status=batch.status,
+        error_message=batch.error_message,
+        created_at=batch.created_at,
+        completed_at=batch.completed_at,
+        artifacts=artifacts_read,
+        staged_files=staged_files,
+    )
+
+
+def _load_batch_or_404(db: Session, batch_id: int) -> SliceBatch:
+    batch = (
+        db.scalars(
+            select(SliceBatch)
+            .options(
+                joinedload(SliceBatch.project),
+                joinedload(SliceBatch.artifacts).joinedload(SlicedArtifact.printer_profile),
+            )
+            .where(SliceBatch.id == batch_id)
+        )
+        .unique()
+        .one_or_none()
+    )
+    if batch is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Slice batch not found.")
+    return batch
+
+
+# --- Projects & Inbox ---
+
+
+@router.get("/projects", response_model=list[ProjectRead])
+def list_projects(db: Session = Depends(get_db)) -> list[Project]:
+    """List uploaded and inbox-imported 3D model projects newest first."""
+    return list(db.scalars(select(Project).order_by(Project.created_at.desc(), Project.id.desc())).all())
+
+
+@router.post("/projects/upload", response_model=ProjectRead, status_code=status.HTTP_201_CREATED)
+async def upload_project(
+    request: Request,
+    file: UploadFile = File(...),
+    name: str | None = Form(default=None),
+    db: Session = Depends(get_db),
+) -> ProjectRead:
+    """Upload a .stl or .3mf file, inspect its geometry, and create a Project."""
+    settings = _get_settings(request)
+    filename = file.filename or "model.stl"
+    suffix = Path(filename).suffix.lower()
+    if suffix not in {".stl", ".3mf"}:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported file format '{suffix}'. Upload a .stl or .3mf file.",
+        )
+
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+        shutil.copyfileobj(file.file, tmp)
+        tmp_path = Path(tmp.name)
+
+    try:
+        project = create_project_from_file(
+            db=db,
+            settings=settings,
+            temp_or_source_path=tmp_path,
+            original_filename=filename,
+            project_name=name,
+            origin_source="upload",
+        )
+        intent = extract_3mf_project_intent(Path(project.source_path))
+        payload = ProjectRead.model_validate(project)
+        payload.detected_intent = Extracted3mfIntentRead(
+            is_3mf=intent.is_3mf,
+            has_project_settings=intent.has_project_settings,
+            material=intent.material,
+            nozzle_diameter=intent.nozzle_diameter,
+            layer_height=intent.layer_height,
+            wall_loops=intent.wall_loops,
+            infill_percent=intent.infill_percent,
+            infill_pattern=intent.infill_pattern,
+            supports_enabled=intent.supports_enabled,
+            brim_enabled=intent.brim_enabled,
+            color_count=intent.color_count,
+            filament_colors=intent.filament_colors,
+            source_printer_model=intent.source_printer_model,
+            config_keys_found=intent.config_keys_found,
+        )
+        return payload
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+
+@router.post("/projects/scan-inbox", response_model=InboxScanResponse)
+def scan_inbox(request: Request, db: Session = Depends(get_db)) -> InboxScanResponse:
+    """Scan /data/inbox for new .stl/.3mf files and import them into Projects."""
+    settings = _get_settings(request)
+    imported, errors = scan_inbox_directory(db, settings)
+    return InboxScanResponse(
+        imported_count=len(imported),
+        imported_projects=imported,  # type: ignore[arg-type]
+        errors=errors,
+    )
+
+
+@router.delete("/projects/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_project(project_id: int, db: Session = Depends(get_db)) -> Response:
+    """Delete a project, its stored source mesh, and associated slice batches."""
+    project = db.get(Project, project_id)
+    if not project:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found.")
+
+    source_path = Path(project.source_path)
+    db.delete(project)
+    db.commit()
+    source_path.unlink(missing_ok=True)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# --- Capability Matching ---
+
+
+@router.post("/slice/preview", response_model=CapabilityPreviewResponse)
+def preview_capabilities(
+    payload: CapabilityPreviewRequest, db: Session = Depends(get_db)
+) -> CapabilityPreviewResponse:
+    """Evaluate all printers against project geometry, material, nozzle, and multi-color intent."""
+    project = db.get(Project, payload.project_id)
+    if not project:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found.")
+
+    preview = evaluate_fleet_capabilities(
+        db=db,
+        project=project,
+        material=payload.material,
+        nozzle_diameter=payload.nozzle_diameter,
+        filament_id=payload.filament_id,
+        color_count=payload.color_count,
+        require_loaded_filament=payload.require_loaded_filament,
+    )
+    req = preview.material_requirements
+
+    return CapabilityPreviewResponse(
+        project=project,  # type: ignore[arg-type]
+        material_requirements=MaterialRequirementsRead(
+            material=req.material,
+            filament_id=req.filament_id,
+            filament_name=req.filament_name,
+            requires_enclosure=req.requires_enclosure,
+            requires_heated_chamber=req.requires_heated_chamber,
+            requires_hardened_nozzle=req.requires_hardened_nozzle,
+            min_nozzle_temp=req.min_nozzle_temp,
+            min_bed_temp=req.min_bed_temp,
+        ),
+        matched_count=preview.matched_count,
+        skipped_count=preview.skipped_count,
+        unique_profiles_count=preview.unique_profiles_count,
+        printers=[
+            PrinterCapabilityItem(
+                printer_id=item.printer.id,
+                printer_name=item.printer.name,
+                profile_id=item.printer.profile_id,
+                profile_slug=item.printer.profile.slug,
+                profile_name=item.printer.profile.name,
+                adapter_type=item.printer.adapter_type,
+                bed_shape=item.printer.profile.bed_shape,  # type: ignore[arg-type]
+                bed_x=item.printer.profile.bed_x,
+                bed_y=item.printer.profile.bed_y,
+                bed_z=item.printer.profile.bed_z,
+                bed_diameter=item.printer.profile.bed_diameter,
+                nozzle_diameter=item.printer.nozzle_diameter,
+                hardened_nozzle=item.printer.hardened_nozzle,
+                enclosed=item.printer.profile.enclosed,
+                heated_chamber=item.printer.profile.heated_chamber,
+                slot_count=item.printer.slot_count,
+                output_format=item.printer.profile.output_format,
+                capable=item.capable,
+                reasons=item.reasons,
+                needs_rotation=item.needs_rotation,
+                filament_loaded=item.filament_loaded,
+                dedup_group_key=item.dedup_group_key,
+            )
+            for item in preview.results
+        ],
+    )
+
+
+# --- Slice Batches & Artifacts ---
+
+
+@router.post("/slice/batches", response_model=SliceBatchRead, status_code=status.HTTP_201_CREATED)
+def create_slice_batch(
+    payload: SliceBatchCreateRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> SliceBatchRead:
+    """Create a deduplicated multi-printer slice batch and execute headless OrcaSlicer workers."""
+    project = db.get(Project, payload.project_id)
+    if not project:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found.")
+
+    preview = evaluate_fleet_capabilities(
+        db=db,
+        project=project,
+        material=payload.material,
+        nozzle_diameter=payload.nozzle_diameter,
+        filament_id=payload.filament_id,
+        color_count=payload.color_count,
+        require_loaded_filament=payload.require_loaded_filament,
+    )
+
+    if payload.printer_ids is not None:
+        wanted = set(payload.printer_ids)
+        selected_printers = [r.printer for r in preview.results if r.printer.id in wanted]
+        if not selected_printers:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="None of the requested printer_ids exist.",
+            )
+    else:
+        selected_printers = [r.printer for r in preview.results if r.capable]
+        if not selected_printers:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No capable printers matched this model and material intent.",
+            )
+
+    batch = SliceBatch(
+        project_id=project.id,
+        filament_id=payload.filament_id,
+        target_material=payload.material.strip(),
+        nozzle_diameter=payload.nozzle_diameter,
+        color_count=payload.color_count,
+        process_overrides_json=payload.overrides.model_dump_json(),
+        selected_printer_ids_json=json.dumps([p.id for p in selected_printers]),
+        status="queued",
+    )
+    db.add(batch)
+    db.flush()
+
+    # Deduplicate selected printers by (profile_id, nozzle_diameter)
+    seen_targets: dict[tuple[int, float], PrinterProfile] = {}
+    for p in selected_printers:
+        key = (p.profile_id, round(p.nozzle_diameter, 2))
+        if key not in seen_targets:
+            seen_targets[key] = p.profile
+
+    project_slug = safe_slug(Path(project.name).stem)
+    mat_slug = safe_slug(payload.material)
+
+    for (_profile_id, nozzle), profile in seen_targets.items():
+        ext = profile.output_format
+        filename = f"{project_slug}_{mat_slug}_{profile.slug}_{nozzle:g}mm{ext}"
+        db.add(
+            SlicedArtifact(
+                batch_id=batch.id,
+                printer_profile_id=profile.id,
+                nozzle_diameter=nozzle,
+                output_format=ext,
+                artifact_filename=filename,
+                vault_path="",
+                status="queued",
+            )
+        )
+
+    db.commit()
+
+    settings: Settings = request.app.state.settings
+    session_factory = request.app.state.session_factory
+    cli_runner = getattr(request.app.state, "cli_runner_override", None)
+
+    if payload.run_sync:
+        execute_slice_batch(
+            batch.id,
+            session_factory,
+            settings,
+            cli_runner=cli_runner,
+            app_state=request.app.state,
+        )
+    else:
+        thread = threading.Thread(
+            target=execute_slice_batch,
+            args=(batch.id, session_factory, settings, cli_runner, request.app.state),
+            daemon=True,
+        )
+        thread.start()
+
+    db.expire_all()
+    loaded = _load_batch_or_404(db, batch.id)
+    return _serialize_batch(db, loaded)
+
+
+@router.get("/slice/batches", response_model=list[SliceBatchRead])
+def list_slice_batches(
+    limit: int = Query(default=20, ge=1, le=100),
+    db: Session = Depends(get_db),
+) -> list[SliceBatchRead]:
+    """List recent slice batches with deduplicated artifacts and staged printer files."""
+    batches = list(
+        db.scalars(
+            select(SliceBatch)
+            .options(
+                joinedload(SliceBatch.project),
+                joinedload(SliceBatch.artifacts).joinedload(SlicedArtifact.printer_profile),
+            )
+            .order_by(SliceBatch.created_at.desc(), SliceBatch.id.desc())
+            .limit(limit)
+        )
+        .unique()
+        .all()
+    )
+    return [_serialize_batch(db, b) for b in batches]
+
+
+@router.get("/slice/batches/{batch_id}", response_model=SliceBatchRead)
+def get_slice_batch(batch_id: int, db: Session = Depends(get_db)) -> SliceBatchRead:
+    """Fetch a single slice batch and its artifact/staging progress."""
+    batch = _load_batch_or_404(db, batch_id)
+    return _serialize_batch(db, batch)
+
+
+@router.get("/slice/artifacts/{artifact_id}/download")
+def download_artifact(artifact_id: int, db: Session = Depends(get_db)) -> FileResponse:
+    """Download a sliced .gcode or .gcode.3mf artifact from the vault."""
+    artifact = db.get(SlicedArtifact, artifact_id)
+    if not artifact or artifact.status != "ready" or not artifact.vault_path:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sliced artifact not ready.")
+    path = Path(artifact.vault_path)
+    if not path.exists():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Artifact file missing on disk.")
+    return FileResponse(
+        path=path,
+        filename=artifact.artifact_filename or path.name,
+        media_type="application/octet-stream",
+    )
+
+
+@router.get("/slice/artifacts/{artifact_id}/thumbnail")
+def get_artifact_thumbnail(artifact_id: int, db: Session = Depends(get_db)) -> FileResponse:
+    """Serve the rendered PNG plate thumbnail extracted from OrcaSlicer output."""
+    artifact = db.get(SlicedArtifact, artifact_id)
+    if not artifact or not artifact.thumbnail_path:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Thumbnail not found.")
+    path = Path(artifact.thumbnail_path)
+    if not path.exists():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Thumbnail file missing.")
+    return FileResponse(path=path, media_type="image/png")
+
+
+# --- Staged Local Printer Files ---
+
+
+@router.get("/files", response_model=list[StagedPrinterFileRead])
+def list_staged_files(
+    printer_id: int | None = Query(default=None),
+    db: Session = Depends(get_db),
+) -> list[StagedPrinterFileRead]:
+    """List staged files across the farm enriched with Matrix filament-match & bed-clear flags."""
+    stmt = (
+        select(PrinterFile)
+        .options(
+            joinedload(PrinterFile.printer)
+            .joinedload(Printer.slots)
+            .joinedload(PrinterSlot.spool)
+            .joinedload(Spool.filament),
+            joinedload(PrinterFile.artifact).joinedload(SlicedArtifact.batch),
+        )
+        .order_by(PrinterFile.uploaded_at.desc(), PrinterFile.id.desc())
+    )
+    if printer_id is not None:
+        stmt = stmt.where(PrinterFile.printer_id == printer_id)
+
+    rows = list(db.scalars(stmt).unique().all())
+    return [_serialize_staged_file(pf) for pf in rows]

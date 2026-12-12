@@ -52,6 +52,7 @@
 #define TAB_ID_MULTI_DEVICE  "multi_device"
 #define TAB_ID_PROJECT       "project"
 #define TAB_ID_CALIBRATION   "calibration"
+#define TAB_ID_ORCAPOD_FARM  "orcapod_farm"
 
 #define ENABEL_PRINT_ALL 0
 
@@ -77,6 +78,7 @@ class DiffPresetDialog;
 class ParamsPanel;
 class MonitorPanel;
 class MultiMachinePage;
+class OrcaPodFarmPanel;
 class ProjectPanel;
 class CalibrationPanel;
 class PrinterWebView;
@@ -362,7 +364,8 @@ public:
         eSendToPrinterAll    = 6,
         eUploadGcode         = 7,
         eExportAllSlicedFile = 8,
-        ePrintMultiMachine   = 9
+        ePrintMultiMachine   = 9,
+        eSendOrcaPodFarm     = 10
     };
 
     void update_layout();
@@ -453,6 +456,7 @@ public:
     // Propagate changed configuration from the Tab to the Plater and save changes to the AppConfig
     void        on_config_changed(DynamicPrintConfig* cfg) const ;
     void        set_print_button_to_default(PrintSelectType select_type);
+    void        send_current_plate_to_orcapod_farm(bool auto_slice = true);
     // Orca: the print/export actions the current printer offers, in the order the dropdown lists them.
     // The dropdown is built from this, and a remembered action is only restored if it appears here.
     std::vector<PrintSelectType> available_print_actions() const;
@@ -528,6 +532,7 @@ public:
 
     //AuxiliaryPanel*       m_auxiliary{ nullptr };
     LazyPage<MultiMachinePage>* m_multi_machine_page{ nullptr };
+    LazyPage<OrcaPodFarmPanel>* m_orcapod_farm_page{ nullptr };
     LazyPage<ProjectPanel>* m_project_page{ nullptr };
 
     LazyPage<CalibrationPanel>* m_calibration_page{ nullptr };

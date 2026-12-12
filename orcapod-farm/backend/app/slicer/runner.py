@@ -1,0 +1,617 @@
+"""Headless OrcaSlicer CLI runner, metadata extractor, and parallel slice-batch executor."""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+import zipfile
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session, joinedload, sessionmaker
+
+from app.config import Settings
+from app.db.models import (
+    FilamentProfileMap,
+    Printer,
+    PrinterFile,
+    PrinterProfile,
+    SliceBatch,
+    SlicedArtifact,
+)
+from app.slicer.matcher import MaterialRequirements, resolve_material_requirements
+from app.slicer.project_3mf import extract_3mf_project_intent
+
+
+@dataclass(frozen=True, slots=True)
+class ProcessOverrides:
+    """User-selected slicing process settings applied across matched profiles."""
+
+    layer_height: float = 0.20
+    wall_loops: int = 3
+    infill_percent: int = 15
+    infill_pattern: str = "gyroid"
+    supports_enabled: bool = False
+    brim_enabled: bool = False
+
+    @classmethod
+    def from_json(cls, raw: str | None) -> ProcessOverrides:
+        if not raw:
+            return cls()
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            return cls()
+        return cls(
+            layer_height=float(data.get("layer_height", 0.20)),
+            wall_loops=int(data.get("wall_loops", 3)),
+            infill_percent=int(data.get("infill_percent", 15)),
+            infill_pattern=str(data.get("infill_pattern", "gyroid")),
+            supports_enabled=bool(data.get("supports_enabled", False)),
+            brim_enabled=bool(data.get("brim_enabled", False)),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class SliceExecutionResult:
+    """Output produced by slicing one deduplicated hardware/nozzle target."""
+
+    vault_path: Path
+    thumbnail_path: Path | None
+    estimated_seconds: int | None
+    filament_grams: float | None
+    file_size_bytes: int
+    slice_duration_ms: int
+
+
+CliRunnerFn = Callable[
+    [
+        Path,
+        PrinterProfile,
+        float,
+        MaterialRequirements,
+        ProcessOverrides,
+        int,
+        Path,
+        str,
+        Settings,
+        str | None,
+    ],
+    SliceExecutionResult,
+]
+
+
+def safe_slug(value: str) -> str:
+    """Convert arbitrary display text into a safe cross-platform filename segment."""
+    cleaned = re.sub(r"[^a-zA-Z0-9._-]+", "_", value.strip())
+    return cleaned.strip("._-") or "item"
+
+
+def _gcode_flavor_for_profile(profile: PrinterProfile) -> str:
+    if profile.default_adapter_type == "moonraker":
+        return "klipper"
+    if profile.default_adapter_type == "manual_sd":
+        return "marlin2"
+    return "marlin2"
+
+
+def _printable_area_for_profile(profile: PrinterProfile) -> list[str]:
+    if profile.bed_shape == "circular":
+        radius = (profile.bed_diameter or min(profile.bed_x, profile.bed_y)) * 0.5
+        return [
+            f"{radius * math.cos(2.0 * math.pi * i / 64.0):.2f}x{radius * math.sin(2.0 * math.pi * i / 64.0):.2f}"
+            for i in range(64)
+        ]
+    bx = f"{profile.bed_x:g}"
+    by = f"{profile.bed_y:g}"
+    return ["0x0", f"{bx}x0", f"{bx}x{by}", f"0x{by}"]
+
+
+def _overlay_json_file(base: dict[str, Any], json_path: str | None) -> dict[str, Any]:
+    """Merge an optional calibrated OrcaSlicer JSON profile while keeping CLI standalone validity."""
+    if not json_path:
+        return base
+    p = Path(json_path)
+    if not p.exists():
+        return base
+    try:
+        loaded = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return base
+    if not isinstance(loaded, dict):
+        return base
+
+    merged = dict(base)
+    for key, val in loaded.items():
+        if key in ("inherits", "from", "instantiation", "type"):
+            continue
+        merged[key] = val
+    return merged
+
+
+def build_standalone_orca_configs(
+    profile: PrinterProfile,
+    nozzle_diameter: float,
+    req: MaterialRequirements,
+    overrides: ProcessOverrides,
+    color_count: int = 1,
+    custom_filament_json_path: str | None = None,
+    preserve_3mf_settings: bool = False,
+) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
+    """Build standalone OrcaSlicer machine, process, and filament JSONs that require no external inherits."""
+    nozzle_str = f"{nozzle_diameter:g}"
+    init_nozzle = min(profile.max_nozzle_temp, req.min_nozzle_temp + 5)
+    print_nozzle = min(profile.max_nozzle_temp, req.min_nozzle_temp)
+    bed_temp = min(profile.max_bed_temp, req.min_bed_temp)
+
+    extruder_count = max(1, color_count) if profile.default_slot_count > 1 and color_count > 1 else 1
+    nozzle_list = [nozzle_str] * extruder_count
+
+    machine: dict[str, Any] = {
+        "type": "machine",
+        "name": f"OrcaPod {profile.name}",
+        "from": "system",
+        "instantiation": "true",
+        "gcode_flavor": _gcode_flavor_for_profile(profile),
+        "printable_area": _printable_area_for_profile(profile),
+        "printable_height": f"{profile.bed_z:g}",
+        "nozzle_diameter": nozzle_list,
+        "curr_bed_type": "Textured PEI Plate",
+        "use_relative_e_distances": "1",
+        "before_layer_change_gcode": "G92 E0",
+        "layer_gcode": "G92 E0",
+        "machine_start_gcode": (
+            "G28\n"
+            "M109 S[nozzle_temperature_initial_layer]\n"
+            "M190 S[bed_temperature_initial_layer_single]\n"
+        ),
+        "machine_end_gcode": "M104 S0\nM140 S0\nG91\nG1 Z10 F600\nG90\nM84\n",
+    }
+    machine = _overlay_json_file(machine, profile.orca_machine_json_path)
+    machine["type"] = "machine"
+    machine["from"] = "system"
+    machine["instantiation"] = "true"
+    machine["nozzle_diameter"] = nozzle_list
+    if str(machine.get("use_relative_e_distances", "")) == "1":
+        machine.setdefault("before_layer_change_gcode", "G92 E0")
+        machine.setdefault("layer_gcode", "G92 E0")
+
+    init_layer_h = min(round(nozzle_diameter * 0.75, 2), max(0.12, overrides.layer_height))
+    process: dict[str, Any] = {
+        "type": "process",
+        "name": "OrcaPod Farm Process",
+        "from": "system",
+        "instantiation": "true",
+        "layer_height": f"{overrides.layer_height:g}",
+        "wall_loops": str(overrides.wall_loops),
+        "sparse_infill_density": f"{overrides.infill_percent}%",
+        "sparse_infill_pattern": overrides.infill_pattern,
+        "enable_support": "1" if overrides.supports_enabled else "0",
+        "brim_type": "outer_only" if overrides.brim_enabled else "no_brim",
+    }
+    if not preserve_3mf_settings:
+        process["initial_layer_print_height"] = f"{init_layer_h:g}"
+        process["brim_width"] = "5" if overrides.brim_enabled else "0"
+
+    filament_base: dict[str, Any] = {
+        "type": "filament",
+        "name": f"OrcaPod {req.material}",
+        "from": "system",
+        "instantiation": "true",
+        "filament_type": [req.material.split("-")[0].upper() or "PLA"],
+        "filament_diameter": ["1.75"],
+        "filament_density": [f"{req.density_g_cm3:g}"],
+        "nozzle_temperature": [str(print_nozzle)],
+        "nozzle_temperature_initial_layer": [str(init_nozzle)],
+        "cool_plate_temp": [str(bed_temp)],
+        "cool_plate_temp_initial_layer": [str(bed_temp)],
+        "eng_plate_temp": [str(bed_temp)],
+        "eng_plate_temp_initial_layer": [str(bed_temp)],
+        "hot_plate_temp": [str(bed_temp)],
+        "hot_plate_temp_initial_layer": [str(bed_temp)],
+        "textured_plate_temp": [str(bed_temp)],
+        "textured_plate_temp_initial_layer": [str(bed_temp)],
+    }
+    filament_base = _overlay_json_file(filament_base, custom_filament_json_path)
+    filament_base["type"] = "filament"
+    filament_base["from"] = "system"
+    filament_base["instantiation"] = "true"
+
+    filaments = [dict(filament_base) for _ in range(extruder_count)]
+    return machine, process, filaments
+
+
+def _parse_slice_info_xml(xml_bytes: bytes) -> tuple[int | None, float | None]:
+    """Extract estimated print seconds and filament grams from Metadata/slice_info.config."""
+    try:
+        root = ET.fromstring(xml_bytes)
+    except ET.ParseError:
+        return None, None
+
+    est_seconds: int | None = None
+    total_grams = 0.0
+    found_weight = False
+
+    for plate in root.findall("plate"):
+        for meta in plate.findall("metadata"):
+            key = meta.attrib.get("key")
+            val = meta.attrib.get("value")
+            if not val:
+                continue
+            if key == "prediction":
+                try:
+                    est_seconds = int(float(val))
+                except ValueError:
+                    pass
+            elif key == "weight":
+                try:
+                    total_grams += float(val)
+                    found_weight = True
+                except ValueError:
+                    pass
+
+        if not found_weight:
+            for fil in plate.findall("filament"):
+                used_g = fil.attrib.get("used_g")
+                if used_g:
+                    try:
+                        total_grams += float(used_g)
+                        found_weight = True
+                    except ValueError:
+                        pass
+
+    return est_seconds, round(total_grams, 2) if found_weight else None
+
+
+def run_orcaslicer_cli(
+    source_path: Path,
+    profile: PrinterProfile,
+    nozzle_diameter: float,
+    req: MaterialRequirements,
+    overrides: ProcessOverrides,
+    color_count: int,
+    output_dir: Path,
+    artifact_filename: str,
+    settings: Settings,
+    custom_filament_json_path: str | None = None,
+) -> SliceExecutionResult:
+    """Invoke headless OrcaSlicer CLI on a source model and extract artifact + metadata."""
+    orcaslicer_bin = settings.resolved_orcaslicer_bin
+    if not orcaslicer_bin:
+        raise RuntimeError(
+            "OrcaSlicer CLI binary was not found. Configure ORCAPOD_ORCASLICER_BIN or install OrcaSlicer."
+        )
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    t0 = time.monotonic()
+
+    source_has_3mf_cfg = extract_3mf_project_intent(source_path).has_project_settings
+    machine_cfg, process_cfg, filament_cfgs = build_standalone_orca_configs(
+        profile=profile,
+        nozzle_diameter=nozzle_diameter,
+        req=req,
+        overrides=overrides,
+        color_count=color_count,
+        custom_filament_json_path=custom_filament_json_path,
+        preserve_3mf_settings=source_has_3mf_cfg,
+    )
+
+    with tempfile.TemporaryDirectory(prefix="orcapod_slice_") as tmp_str:
+        tmp_dir = Path(tmp_str)
+        datadir = tmp_dir / "datadir"
+        datadir.mkdir(parents=True, exist_ok=True)
+
+        machine_path = tmp_dir / "machine.json"
+        process_path = tmp_dir / "process.json"
+        machine_path.write_text(json.dumps(machine_cfg, indent=2), encoding="utf-8")
+        process_path.write_text(json.dumps(process_cfg, indent=2), encoding="utf-8")
+
+        filament_paths: list[str] = []
+        for idx, fcfg in enumerate(filament_cfgs, start=1):
+            fp = tmp_dir / f"filament_{idx}.json"
+            fp.write_text(json.dumps(fcfg, indent=2), encoding="utf-8")
+            filament_paths.append(str(fp))
+
+        exported_3mf = tmp_dir / "sliced_export.gcode.3mf"
+        cmd: list[str] = []
+        if (
+            sys.platform.startswith("linux")
+            and not os.environ.get("DISPLAY")
+            and shutil.which("xvfb-run")
+        ):
+            cmd.extend(["xvfb-run", "-a"])
+
+        cmd.extend(
+            [
+                orcaslicer_bin,
+                "--datadir",
+                str(datadir),
+                "--arrange",
+                "1",
+                "--load-settings",
+                f"{machine_path};{process_path}",
+                "--load-filaments",
+                ";".join(filament_paths),
+                "--slice",
+                "0",
+                "--export-3mf",
+                str(exported_3mf),
+                str(source_path),
+            ]
+        )
+
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=settings.slicer_timeout_seconds,
+        )
+        if proc.returncode != 0 or not exported_3mf.exists():
+            stderr_tail = (proc.stderr or proc.stdout or "").strip()[-600:]
+            raise RuntimeError(
+                f"OrcaSlicer failed (exit {proc.returncode}) for {profile.name}: {stderr_tail or 'no output'}"
+            )
+
+        vault_path = output_dir / artifact_filename
+        thumbnail_path: Path | None = None
+        est_seconds: int | None = None
+        filament_grams: float | None = None
+
+        with zipfile.ZipFile(exported_3mf, "r") as zf:
+            names = set(zf.namelist())
+            if "Metadata/slice_info.config" in names:
+                est_seconds, filament_grams = _parse_slice_info_xml(
+                    zf.read("Metadata/slice_info.config")
+                )
+
+            if "Metadata/plate_1.png" in names:
+                thumb_file = output_dir / f"{Path(artifact_filename).stem}_thumb.png"
+                thumb_file.write_bytes(zf.read("Metadata/plate_1.png"))
+                thumbnail_path = thumb_file
+
+            if profile.output_format == ".gcode.3mf":
+                shutil.copy2(exported_3mf, vault_path)
+            else:
+                gcode_entry = next(
+                    (
+                        n
+                        for n in sorted(names)
+                        if n.startswith("Metadata/") and n.endswith(".gcode")
+                    ),
+                    None,
+                )
+                if not gcode_entry:
+                    raise RuntimeError(
+                        f"Sliced 3MF for {profile.name} did not contain a .gcode plate file."
+                    )
+                vault_path.write_bytes(zf.read(gcode_entry))
+
+    elapsed_ms = int((time.monotonic() - t0) * 1000)
+    return SliceExecutionResult(
+        vault_path=vault_path,
+        thumbnail_path=thumbnail_path,
+        estimated_seconds=est_seconds,
+        filament_grams=filament_grams,
+        file_size_bytes=vault_path.stat().st_size,
+        slice_duration_ms=elapsed_ms,
+    )
+
+
+def _load_batch_with_relations(db: Session, batch_id: int) -> SliceBatch | None:
+    return (
+        db.scalars(
+            select(SliceBatch)
+            .options(
+                joinedload(SliceBatch.project),
+                joinedload(SliceBatch.filament),
+                joinedload(SliceBatch.artifacts).joinedload(SlicedArtifact.printer_profile),
+            )
+            .where(SliceBatch.id == batch_id)
+        )
+        .unique()
+        .one_or_none()
+    )
+
+
+def execute_slice_batch(
+    batch_id: int,
+    session_factory: sessionmaker[Session],
+    settings: Settings,
+    cli_runner: CliRunnerFn | None = None,
+    app_state: Any = None,
+) -> None:
+    """Execute all deduplicated slice targets for a batch and stage files to matched printers."""
+    from app.adapters.registry import get_printer_adapter
+
+    runner = cli_runner or run_orcaslicer_cli
+
+    with session_factory() as db:
+        batch = _load_batch_with_relations(db, batch_id)
+        if batch is None:
+            return
+        batch.status = "running"
+        db.commit()
+
+        project_path = Path(batch.project.source_path)
+        project_slug = safe_slug(Path(batch.project.name).stem)
+        material_slug = safe_slug(batch.target_material)
+        overrides = ProcessOverrides.from_json(batch.process_overrides_json)
+        req = resolve_material_requirements(db, batch.target_material, batch.filament_id)
+
+        selected_ids: list[int] = json.loads(batch.selected_printer_ids_json or "[]")
+        printers = (
+            list(
+                db.scalars(
+                    select(Printer)
+                    .options(joinedload(Printer.profile))
+                    .where(Printer.id.in_(selected_ids))
+                )
+                .unique()
+                .all()
+            )
+            if selected_ids
+            else []
+        )
+
+        # Lookup optional calibrated filament profile overrides per printer profile
+        custom_fil_paths: dict[int, str] = {}
+        if batch.filament_id is not None:
+            mappings = db.scalars(
+                select(FilamentProfileMap).where(
+                    FilamentProfileMap.filament_id == batch.filament_id
+                )
+            ).all()
+            custom_fil_paths = {m.printer_profile_id: m.orca_filament_json_path for m in mappings}
+
+        # Group selected printers by deduplicated artifact ID
+        artifact_jobs: list[tuple[int, PrinterProfile, float, str, str | None]] = []
+        printers_by_artifact_id: dict[int, list[Printer]] = {}
+        for artifact in batch.artifacts:
+            matching_printers = [
+                p
+                for p in printers
+                if p.profile_id == artifact.printer_profile_id
+                and abs(p.nozzle_diameter - artifact.nozzle_diameter) <= 0.01
+            ]
+            printers_by_artifact_id[artifact.id] = matching_printers
+            artifact.status = "slicing"
+            artifact_jobs.append(
+                (
+                    artifact.id,
+                    artifact.printer_profile,
+                    artifact.nozzle_diameter,
+                    artifact.artifact_filename,
+                    custom_fil_paths.get(artifact.printer_profile_id),
+                )
+            )
+        db.commit()
+
+    batch_vault_dir = settings.vault_dir / f"batch_{batch_id}"
+    batch_vault_dir.mkdir(parents=True, exist_ok=True)
+
+    # Slice deduplicated profile targets in parallel
+    outcomes: dict[int, SliceExecutionResult | Exception] = {}
+    max_workers = max(1, min(settings.slicer_max_workers, len(artifact_jobs) or 1))
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        future_map = {
+            pool.submit(
+                runner,
+                project_path,
+                profile,
+                nozzle,
+                req,
+                overrides,
+                batch.color_count,
+                batch_vault_dir,
+                filename,
+                settings,
+                custom_fil_path,
+            ): artifact_id
+            for (artifact_id, profile, nozzle, filename, custom_fil_path) in artifact_jobs
+        }
+        for future in as_completed(future_map):
+            art_id = future_map[future]
+            try:
+                outcomes[art_id] = future.result()
+            except Exception as exc:  # noqa: BLE001
+                outcomes[art_id] = exc
+
+    # Persist slice results and stage PrinterFile rows
+    with session_factory() as db:
+        batch = _load_batch_with_relations(db, batch_id)
+        if batch is None:
+            return
+
+        ready_count = 0
+        failed_count = 0
+
+        for artifact in batch.artifacts:
+            outcome = outcomes.get(artifact.id)
+            if isinstance(outcome, SliceExecutionResult):
+                artifact.status = "ready"
+                artifact.vault_path = str(outcome.vault_path)
+                artifact.thumbnail_path = str(outcome.thumbnail_path) if outcome.thumbnail_path else None
+                artifact.estimated_seconds = outcome.estimated_seconds
+                artifact.filament_grams = outcome.filament_grams
+                artifact.file_size_bytes = outcome.file_size_bytes
+                artifact.slice_duration_ms = outcome.slice_duration_ms
+                artifact.error_message = None
+                ready_count += 1
+
+                for printer in printers_by_artifact_id.get(artifact.id, []):
+                    adapter = get_printer_adapter(printer, settings, app_state)
+                    if printer.adapter_type == "manual_sd":
+                        entry = adapter.upload_file(outcome.vault_path, artifact.artifact_filename)
+                        db.add(
+                            PrinterFile(
+                                printer_id=printer.id,
+                                artifact_id=artifact.id,
+                                remote_path=entry.remote_path,
+                                file_size_bytes=entry.size_bytes or outcome.file_size_bytes,
+                                upload_status="exported_sd",
+                                verified_on_printer=True,
+                            )
+                        )
+                    else:
+                        remote_name = f"orcapod/{artifact.artifact_filename}"
+                        upload_status = "staged_vault"
+                        verified = False
+                        stored_remote = remote_name
+
+                        if (
+                            adapter.live_supported
+                            and settings.auto_upload_on_slice
+                            and printer.host_ip
+                        ):
+                            try:
+                                entry = adapter.upload_file(outcome.vault_path, remote_name)
+                                stored_remote = entry.remote_path
+                                upload_status = "uploaded"
+                                verified = True
+                            except Exception:  # noqa: BLE001
+                                # Offline/unreachable printers fall back cleanly to vault staging
+                                upload_status = "staged_vault"
+                                verified = False
+
+                        db.add(
+                            PrinterFile(
+                                printer_id=printer.id,
+                                artifact_id=artifact.id,
+                                remote_path=stored_remote,
+                                file_size_bytes=outcome.file_size_bytes,
+                                upload_status=upload_status,
+                                verified_on_printer=verified,
+                            )
+                        )
+            else:
+                failed_count += 1
+                artifact.status = "failed"
+                artifact.error_message = str(outcome) if outcome else "Unknown slicing error"
+
+        if failed_count == 0 and ready_count > 0:
+            batch.status = "completed"
+        elif ready_count > 0 and failed_count > 0:
+            batch.status = "partial_failure"
+        else:
+            batch.status = "failed"
+            first_err = next(
+                (a.error_message for a in batch.artifacts if a.error_message),
+                "All profile slices failed.",
+            )
+            batch.error_message = first_err
+
+        batch.completed_at = datetime.now(timezone.utc)
+        db.commit()
