@@ -21,21 +21,35 @@ export function App() {
   const [activeTab, setActiveTab] = useState<NavTab>(() => parseHashTab() ?? "matrix");
 
   useEffect(() => {
+    const refreshFarm = () => {
+      void queryClient.invalidateQueries({ queryKey: ["projects"] });
+      void queryClient.invalidateQueries({ queryKey: ["slice-batches"] });
+      void queryClient.invalidateQueries({ queryKey: ["staged-files"] });
+    };
     const onHashChange = () => {
       const next = parseHashTab();
       if (next) setActiveTab(next);
     };
+    const onVisibilityOrFocus = () => {
+      if (!document.hidden) {
+        refreshFarm();
+      }
+    };
     window.addEventListener("hashchange", onHashChange);
-    (window as unknown as Record<string, unknown>).__orcapodSelectTab = (tab: NavTab) => {
+    window.addEventListener("focus", onVisibilityOrFocus);
+    document.addEventListener("visibilitychange", onVisibilityOrFocus);
+    const win = window as unknown as Record<string, unknown>;
+    win.__orcapodRefreshFarm = refreshFarm;
+    win.__orcapodSelectTab = (tab: NavTab) => {
       if (VALID_TABS.includes(tab)) {
         setActiveTab(tab);
-        void queryClient.invalidateQueries({ queryKey: ["projects"] });
-        void queryClient.invalidateQueries({ queryKey: ["slice-batches"] });
-        void queryClient.invalidateQueries({ queryKey: ["files"] });
+        refreshFarm();
       }
     };
     return () => {
       window.removeEventListener("hashchange", onHashChange);
+      window.removeEventListener("focus", onVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", onVisibilityOrFocus);
     };
   }, [queryClient]);
 

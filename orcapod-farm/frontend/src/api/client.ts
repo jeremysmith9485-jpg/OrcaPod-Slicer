@@ -1,4 +1,5 @@
 import type {
+  ArtifactSettingsInspection,
   CameraInfo,
   CapabilityPreviewResponse,
   DemoFarmSeedResponse,
@@ -19,6 +20,7 @@ import type {
   PrintJob,
   ProcessOverrides,
   Project,
+  ProjectSettingsResponse,
   SliceBatch,
   SnapmakerPairResponse,
   Spool,
@@ -194,6 +196,10 @@ export const api = {
 
   listSliceBatches: () => request<SliceBatch[]>("/slice/batches"),
   getSliceBatch: (id: number) => request<SliceBatch>(`/slice/batches/${id}`),
+  getProjectSettings: (projectId: number) =>
+    request<ProjectSettingsResponse>(`/projects/${projectId}/settings`),
+  getArtifactSettings: (artifactId: number) =>
+    request<ArtifactSettingsInspection>(`/slice/artifacts/${artifactId}/settings`),
   artifactDownloadUrl: (artifactId: number) => `/api/slice/artifacts/${artifactId}/download`,
   artifactThumbnailUrl: (artifactId: number) => `/api/slice/artifacts/${artifactId}/thumbnail`,
 

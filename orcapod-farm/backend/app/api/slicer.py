@@ -26,6 +26,7 @@ from app.db.models import (
     Spool,
 )
 from app.schemas import (
+    ArtifactSettingsInspectionRead,
     CapabilityPreviewRequest,
     CapabilityPreviewResponse,
     Extracted3mfIntentRead,
@@ -34,6 +35,8 @@ from app.schemas import (
     PrinterCapabilityItem,
     ProcessOverridesSchema,
     ProjectRead,
+    ProjectSettingsRead,
+    SettingComparisonItem,
     SliceBatchCreateRequest,
     SliceBatchRead,
     SlicedArtifactRead,
@@ -41,10 +44,57 @@ from app.schemas import (
 )
 from app.slicer.inbox import create_project_from_file, scan_inbox_directory
 from app.slicer.matcher import evaluate_fleet_capabilities
-from app.slicer.project_3mf import extract_3mf_project_intent
+from app.slicer.project_3mf import (
+    Extracted3mfIntent,
+    compare_source_and_artifact_settings,
+    extract_3mf_project_intent,
+    extract_raw_settings_from_file,
+    format_setting_value,
+)
 from app.slicer.runner import execute_slice_batch, safe_slug
 
 router = APIRouter(tags=["slicer"])
+
+
+def intent_to_schema(intent: Extracted3mfIntent) -> Extracted3mfIntentRead:
+    """Convert extracted .3mf intent metadata into its API schema."""
+    return Extracted3mfIntentRead(
+        is_3mf=intent.is_3mf,
+        has_project_settings=intent.has_project_settings,
+        material=intent.material,
+        nozzle_diameter=intent.nozzle_diameter,
+        layer_height=intent.layer_height,
+        wall_loops=intent.wall_loops,
+        infill_percent=intent.infill_percent,
+        infill_pattern=intent.infill_pattern,
+        supports_enabled=intent.supports_enabled,
+        brim_enabled=intent.brim_enabled,
+        color_count=intent.color_count,
+        filament_colors=list(intent.filament_colors),
+        source_printer_model=intent.source_printer_model,
+        nozzle_temperature=intent.nozzle_temperature,
+        bed_temperature=intent.bed_temperature,
+        chamber_temperature=intent.chamber_temperature,
+        filament_profile_name=intent.filament_profile_name,
+        process_profile_name=intent.process_profile_name,
+        initial_layer_height=intent.initial_layer_height,
+        top_shell_layers=intent.top_shell_layers,
+        bottom_shell_layers=intent.bottom_shell_layers,
+        support_type=intent.support_type,
+        brim_type=intent.brim_type,
+        brim_width=intent.brim_width,
+        outer_wall_speed=intent.outer_wall_speed,
+        inner_wall_speed=intent.inner_wall_speed,
+        sparse_infill_speed=intent.sparse_infill_speed,
+        fan_min_speed=intent.fan_min_speed,
+        fan_max_speed=intent.fan_max_speed,
+        curr_bed_type=intent.curr_bed_type,
+        nozzle_temperature_initial_layer=intent.nozzle_temperature_initial_layer,
+        bed_temperature_initial_layer=intent.bed_temperature_initial_layer,
+        retraction_length=intent.retraction_length,
+        flow_ratio=intent.flow_ratio,
+        config_keys_found=intent.config_keys_found,
+    )
 
 
 def _get_settings(request: Request) -> Settings:
@@ -143,6 +193,11 @@ def _serialize_batch(db: Session, batch: SliceBatch) -> SliceBatchRead:
         )
         staged_files = [_serialize_staged_file(pf) for pf in pf_rows]
 
+    source_intent_read: Extracted3mfIntentRead | None = None
+    src_path = Path(batch.project.source_path)
+    if src_path.suffix.lower() == ".3mf" and src_path.is_file():
+        source_intent_read = intent_to_schema(extract_3mf_project_intent(src_path))
+
     return SliceBatchRead(
         id=batch.id,
         project_id=batch.project_id,
@@ -156,6 +211,7 @@ def _serialize_batch(db: Session, batch: SliceBatch) -> SliceBatchRead:
         error_message=batch.error_message,
         created_at=batch.created_at,
         completed_at=batch.completed_at,
+        source_intent=source_intent_read,
         artifacts=artifacts_read,
         staged_files=staged_files,
     )
@@ -183,9 +239,40 @@ def _load_batch_or_404(db: Session, batch_id: int) -> SliceBatch:
 
 
 @router.get("/projects", response_model=list[ProjectRead])
-def list_projects(db: Session = Depends(get_db)) -> list[Project]:
-    """List uploaded and inbox-imported 3D model projects newest first."""
-    return list(db.scalars(select(Project).order_by(Project.created_at.desc(), Project.id.desc())).all())
+def list_projects(db: Session = Depends(get_db)) -> list[ProjectRead]:
+    """List uploaded and inbox-imported 3D model projects newest first, with .3mf intent."""
+    rows = list(db.scalars(select(Project).order_by(Project.created_at.desc(), Project.id.desc())).all())
+    result: list[ProjectRead] = []
+    for project in rows:
+        item = ProjectRead.model_validate(project)
+        src_path = Path(project.source_path)
+        if src_path.suffix.lower() == ".3mf" and src_path.is_file():
+            item.detected_intent = intent_to_schema(extract_3mf_project_intent(src_path))
+        result.append(item)
+    return result
+
+
+@router.get("/projects/{project_id}/settings", response_model=ProjectSettingsRead)
+def get_project_settings(project_id: int, db: Session = Depends(get_db)) -> ProjectSettingsRead:
+    """Return full extracted OrcaSlicer settings embedded in a stored .3mf project."""
+    project = db.get(Project, project_id)
+    if not project:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found.")
+    src_path = Path(project.source_path)
+    intent = extract_3mf_project_intent(src_path)
+    raw = extract_raw_settings_from_file(src_path)
+    formatted_raw = {
+        k: format_setting_value(v)
+        for k, v in sorted(raw.items())
+        if format_setting_value(v) != ""
+    }
+    return ProjectSettingsRead(
+        project_id=project.id,
+        project_name=project.name,
+        source_filename=project.source_filename,
+        detected_intent=intent_to_schema(intent),
+        raw_settings=formatted_raw,
+    )
 
 
 @router.post("/projects/upload", response_model=ProjectRead, status_code=status.HTTP_201_CREATED)
@@ -220,27 +307,7 @@ async def upload_project(
         )
         intent = extract_3mf_project_intent(Path(project.source_path))
         payload = ProjectRead.model_validate(project)
-        payload.detected_intent = Extracted3mfIntentRead(
-            is_3mf=intent.is_3mf,
-            has_project_settings=intent.has_project_settings,
-            material=intent.material,
-            nozzle_diameter=intent.nozzle_diameter,
-            layer_height=intent.layer_height,
-            wall_loops=intent.wall_loops,
-            infill_percent=intent.infill_percent,
-            infill_pattern=intent.infill_pattern,
-            supports_enabled=intent.supports_enabled,
-            brim_enabled=intent.brim_enabled,
-            color_count=intent.color_count,
-            filament_colors=intent.filament_colors,
-            source_printer_model=intent.source_printer_model,
-            nozzle_temperature=intent.nozzle_temperature,
-            bed_temperature=intent.bed_temperature,
-            chamber_temperature=intent.chamber_temperature,
-            filament_profile_name=intent.filament_profile_name,
-            process_profile_name=intent.process_profile_name,
-            config_keys_found=intent.config_keys_found,
-        )
+        payload.detected_intent = intent_to_schema(intent)
         return payload
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
@@ -503,6 +570,59 @@ def get_artifact_thumbnail(artifact_id: int, db: Session = Depends(get_db)) -> F
     if not path.exists():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Thumbnail file missing.")
     return FileResponse(path=path, media_type="image/png")
+
+
+@router.get("/slice/artifacts/{artifact_id}/settings", response_model=ArtifactSettingsInspectionRead)
+def inspect_artifact_settings(
+    artifact_id: int, db: Session = Depends(get_db)
+) -> ArtifactSettingsInspectionRead:
+    """Compare source slicer settings (.3mf) against the actual sliced artifact output."""
+    artifact = (
+        db.scalars(
+            select(SlicedArtifact)
+            .options(
+                joinedload(SlicedArtifact.printer_profile),
+                joinedload(SlicedArtifact.batch).joinedload(SliceBatch.project),
+            )
+            .where(SlicedArtifact.id == artifact_id)
+        )
+        .unique()
+        .one_or_none()
+    )
+    if not artifact or artifact.status != "ready" or not artifact.vault_path:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sliced artifact not ready.")
+    artifact_path = Path(artifact.vault_path)
+    if not artifact_path.exists():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Artifact file missing on disk.")
+
+    batch = artifact.batch
+    source_path = Path(batch.project.source_path)
+    preserve_flag = False
+    if batch.process_overrides_json:
+        try:
+            preserve_flag = bool(json.loads(batch.process_overrides_json).get("preserve_3mf_settings", False))
+        except json.JSONDecodeError:
+            preserve_flag = False
+
+    diff = compare_source_and_artifact_settings(source_path, artifact_path)
+    return ArtifactSettingsInspectionRead(
+        artifact_id=artifact.id,
+        profile_name=artifact.printer_profile.name,
+        profile_slug=artifact.printer_profile.slug,
+        output_format=artifact.output_format,
+        artifact_filename=artifact.artifact_filename,
+        preserve_3mf_settings=preserve_flag,
+        source_printer_model=diff["source_printer_model"],
+        target_printer_model=diff["target_printer_model"],
+        target_gcode_flavor=diff["target_gcode_flavor"],
+        target_nozzle_diameter=diff["target_nozzle_diameter"],
+        source_keys_count=diff["source_keys_count"],
+        artifact_keys_count=diff["artifact_keys_count"],
+        matched_count=diff["matched_count"],
+        compared_count=diff["compared_count"],
+        comparisons=[SettingComparisonItem(**c) for c in diff["comparisons"]],
+        raw_artifact_settings=diff["raw_artifact_settings"],
+    )
 
 
 # --- Staged Local Printer Files ---

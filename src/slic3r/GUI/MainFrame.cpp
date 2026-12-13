@@ -4581,6 +4581,7 @@ void MainFrame::send_current_plate_to_orcapod_farm(bool auto_slice, bool switch_
                     }
                     if (OrcaPodFarmPanel* panel = OrcaPodFarmPanel::if_built()) {
                         panel->set_banner_status(status_msg);
+                        panel->refresh_farm_data();
                         if (switch_to_farm_tab)
                             panel->navigate_to_tab("slice");
                     }

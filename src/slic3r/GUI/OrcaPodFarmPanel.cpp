@@ -110,8 +110,18 @@ bool OrcaPodFarmPanel::Show(bool show)
     bool res = wxPanel::Show(show);
     if (show) {
         load_farm_url_if_ready();
+        refresh_farm_data();
     }
     return res;
+}
+
+void OrcaPodFarmPanel::refresh_farm_data()
+{
+    if (m_browser != nullptr && m_url_loaded) {
+        WebView::RunScript(
+            m_browser,
+            wxString::FromUTF8("if (window.__orcapodRefreshFarm) { window.__orcapodRefreshFarm(); }"));
+    }
 }
 
 void OrcaPodFarmPanel::set_banner_status(const std::string& text)

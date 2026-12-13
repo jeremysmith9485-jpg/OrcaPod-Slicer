@@ -11,13 +11,19 @@ import {
   FolderSync,
   Layers,
   Loader2,
+  RotateCcw,
   RotateCw,
+  SlidersHorizontal,
   Trash2,
   UploadCloud,
   XCircle,
 } from "lucide-react";
 import { ADAPTER_LABELS, api } from "../api/client";
-import type { ProcessOverrides } from "../api/types";
+import type { Extracted3mfIntent, ProcessOverrides } from "../api/types";
+import {
+  SettingsInspectorModal,
+  type SettingsInspectorTarget,
+} from "../components/SettingsInspectorModal";
 
 const COMMON_MATERIALS = ["PLA", "PETG", "ABS", "ASA", "TPU 95A", "PA-CF", "PC"];
 
@@ -41,16 +47,21 @@ function formatBytes(bytes: number | null): string {
 export function SliceStagePage() {
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const lastSeenTopProjectIdRef = useRef<number | null>(null);
+  const lastAppliedIntentKeyRef = useRef<string | null>(null);
+
   const [dragActive, setDragActive] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [inboxMessage, setInboxMessage] = useState<string | null>(null);
   const [intentBanner, setIntentBanner] = useState<string | null>(null);
+  const [inspectorTarget, setInspectorTarget] = useState<SettingsInspectorTarget | null>(null);
 
   const [selectedProjectId, setSelectedProjectId] = useState<number | null>(null);
   const [material, setMaterial] = useState("PLA");
   const [nozzleDiameter, setNozzleDiameter] = useState(0.4);
   const [colorCount, setColorCount] = useState(1);
   const [requireLoadedFilament, setRequireLoadedFilament] = useState(false);
+  const [manualOverrideDirty, setManualOverrideDirty] = useState(false);
   const [overrides, setOverrides] = useState<ProcessOverrides>({
     layer_height: 0.2,
     wall_loops: 3,
@@ -58,12 +69,17 @@ export function SliceStagePage() {
     infill_pattern: "gyroid",
     supports_enabled: false,
     brim_enabled: false,
+    preserve_3mf_settings: false,
   });
 
   const [selectedPrinterIds, setSelectedPrinterIds] = useState<number[]>([]);
 
   const healthQuery = useQuery({ queryKey: ["health"], queryFn: api.getHealth });
-  const projectsQuery = useQuery({ queryKey: ["projects"], queryFn: api.listProjects });
+  const projectsQuery = useQuery({
+    queryKey: ["projects"],
+    queryFn: api.listProjects,
+    refetchInterval: 4000,
+  });
   const filamentsQuery = useQuery({ queryKey: ["filaments"], queryFn: api.listFilaments });
 
   const batchesQuery = useQuery({
@@ -72,20 +88,88 @@ export function SliceStagePage() {
     refetchInterval: (query) => {
       const list = query.state.data ?? [];
       const active = list.some((b) => b.status === "queued" || b.status === "running");
-      return active ? 1500 : false;
+      return active ? 1500 : 4000;
     },
   });
 
   const projects = projectsQuery.data ?? [];
+  const selectedProject = useMemo(
+    () => projects.find((p) => p.id === selectedProjectId) ?? null,
+    [projects, selectedProjectId]
+  );
 
-  // Default to newest uploaded project
+  // Default to newest project and auto-focus new plates coming from the main slicer
   useEffect(() => {
-    if (projects.length > 0 && !projects.some((p) => p.id === selectedProjectId)) {
-      setSelectedProjectId(projects[0].id);
-    } else if (projects.length === 0 && selectedProjectId !== null) {
-      setSelectedProjectId(null);
+    if (projects.length === 0) {
+      lastSeenTopProjectIdRef.current = null;
+      if (selectedProjectId !== null) setSelectedProjectId(null);
+      return;
+    }
+    const top = projects[0];
+    const prevTop = lastSeenTopProjectIdRef.current;
+    if (prevTop !== null && top.id > prevTop && top.origin_source === "orcaslicer_fork") {
+      lastSeenTopProjectIdRef.current = top.id;
+      setSelectedProjectId(top.id);
+      return;
+    }
+    lastSeenTopProjectIdRef.current = top.id;
+    if (!projects.some((p) => p.id === selectedProjectId)) {
+      setSelectedProjectId(top.id);
     }
   }, [projects, selectedProjectId]);
+
+  const applyIntentToForm = (projectId: number, intent: Extracted3mfIntent) => {
+    if (intent.material) setMaterial(intent.material);
+    if (intent.nozzle_diameter) setNozzleDiameter(intent.nozzle_diameter);
+    if (intent.color_count) setColorCount(intent.color_count);
+    setOverrides((prev) => ({
+      layer_height: intent.layer_height ?? prev.layer_height,
+      wall_loops: intent.wall_loops ?? prev.wall_loops,
+      infill_percent: intent.infill_percent ?? prev.infill_percent,
+      infill_pattern: intent.infill_pattern ?? prev.infill_pattern,
+      supports_enabled:
+        intent.supports_enabled !== null && intent.supports_enabled !== undefined
+          ? intent.supports_enabled
+          : prev.supports_enabled,
+      brim_enabled:
+        intent.brim_enabled !== null && intent.brim_enabled !== undefined
+          ? intent.brim_enabled
+          : prev.brim_enabled,
+      preserve_3mf_settings: intent.has_project_settings,
+    }));
+    setManualOverrideDirty(false);
+    lastAppliedIntentKeyRef.current = `${projectId}:${intent.config_keys_found}`;
+  };
+
+  // Sync form & carried-over settings summary whenever the selected .3mf project changes
+  useEffect(() => {
+    if (!selectedProject) {
+      setIntentBanner(null);
+      return;
+    }
+    const intent = selectedProject.detected_intent;
+    if (!intent || intent.config_keys_found === 0) {
+      setIntentBanner(null);
+      setOverrides((prev) => ({ ...prev, preserve_3mf_settings: false }));
+      return;
+    }
+    const intentKey = `${selectedProject.id}:${intent.config_keys_found}`;
+    if (lastAppliedIntentKeyRef.current !== intentKey) {
+      applyIntentToForm(selectedProject.id, intent);
+    }
+    const parts: string[] = [];
+    if (intent.source_printer_model) parts.push(intent.source_printer_model);
+    if (intent.material) parts.push(intent.material);
+    if (intent.nozzle_diameter) parts.push(`${intent.nozzle_diameter}mm`);
+    if (intent.layer_height) parts.push(`${intent.layer_height}mm layers`);
+    if (intent.infill_percent !== null) parts.push(`${intent.infill_percent}% infill`);
+    if (intent.nozzle_temperature) parts.push(`${intent.nozzle_temperature}°C nozzle`);
+    if (intent.bed_temperature) parts.push(`${intent.bed_temperature}°C bed`);
+    if (intent.chamber_temperature) parts.push(`${intent.chamber_temperature}°C chamber`);
+    setIntentBanner(
+      `Carried over from slicer${parts.length ? `: ${parts.join(" • ")}` : ""} (${intent.config_keys_found} settings captured)`
+    );
+  }, [selectedProject]);
 
   const materialOptions = useMemo(() => {
     const set = new Set(COMMON_MATERIALS);
@@ -129,38 +213,8 @@ export function SliceStagePage() {
     onSuccess: async (project) => {
       setUploadError(null);
       setSelectedProjectId(project.id);
-      const intent = project.detected_intent;
-      if (intent && intent.config_keys_found > 0) {
-        if (intent.material) setMaterial(intent.material);
-        if (intent.nozzle_diameter) setNozzleDiameter(intent.nozzle_diameter);
-        if (intent.color_count) setColorCount(intent.color_count);
-        setOverrides((prev) => ({
-          layer_height: intent.layer_height ?? prev.layer_height,
-          wall_loops: intent.wall_loops ?? prev.wall_loops,
-          infill_percent: intent.infill_percent ?? prev.infill_percent,
-          infill_pattern: intent.infill_pattern ?? prev.infill_pattern,
-          supports_enabled:
-            intent.supports_enabled !== null && intent.supports_enabled !== undefined
-              ? intent.supports_enabled
-              : prev.supports_enabled,
-          brim_enabled:
-            intent.brim_enabled !== null && intent.brim_enabled !== undefined
-              ? intent.brim_enabled
-              : prev.brim_enabled,
-        }));
-        const parts: string[] = [];
-        if (intent.material) parts.push(intent.material);
-        if (intent.nozzle_diameter) parts.push(`${intent.nozzle_diameter}mm nozzle`);
-        if (intent.layer_height) parts.push(`${intent.layer_height}mm layers`);
-        if (intent.infill_percent !== null) parts.push(`${intent.infill_percent}% infill`);
-        if (intent.nozzle_temperature) parts.push(`${intent.nozzle_temperature}°C nozzle`);
-        if (intent.bed_temperature) parts.push(`${intent.bed_temperature}°C bed`);
-        if (intent.chamber_temperature) parts.push(`${intent.chamber_temperature}°C chamber`);
-        setIntentBanner(
-          `Auto-applied .3mf OrcaSlicer settings${parts.length ? `: ${parts.join(" • ")}` : ""}`
-        );
-      } else {
-        setIntentBanner(null);
+      if (project.detected_intent && project.detected_intent.config_keys_found > 0) {
+        applyIntentToForm(project.id, project.detected_intent);
       }
       await queryClient.invalidateQueries({ queryKey: ["projects"] });
     },
@@ -378,17 +432,156 @@ export function SliceStagePage() {
 
         {/* Right: Print Intent & Process Overrides */}
         <div className="lg:col-span-7 rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-4">
-          <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-            <Layers className="w-4 h-4 text-cyan-400" />
-            2. Print Intent &amp; Process Settings
-          </h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+              <Layers className="w-4 h-4 text-cyan-400" />
+              2. Print Intent &amp; Process Settings
+            </h3>
+            {selectedProject?.detected_intent?.has_project_settings && manualOverrideDirty && (
+              <button
+                type="button"
+                onClick={() =>
+                  applyIntentToForm(selectedProject.id, selectedProject.detected_intent!)
+                }
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-indigo-500/40 bg-indigo-500/10 hover:bg-indigo-500/20 text-[11px] text-indigo-300 cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" /> Reset to Slicer Settings
+              </button>
+            )}
+          </div>
+
+          {selectedProject?.detected_intent?.has_project_settings && (
+            <div className="rounded-xl border border-indigo-500/30 bg-indigo-950/25 p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-indigo-500/20 text-indigo-200 border border-indigo-500/40">
+                    {manualOverrideDirty
+                      ? "Custom Web Overrides Active"
+                      : "Verbatim from Main Slicer"}
+                  </span>
+                  <span className="text-xs text-slate-300">
+                    {selectedProject.detected_intent.config_keys_found} settings captured
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setInspectorTarget({
+                      mode: "project",
+                      projectId: selectedProject.id,
+                      title: `Captured Main-Slicer Settings — ${selectedProject.name}`,
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-700 bg-slate-950 hover:bg-slate-800 text-xs text-cyan-300 cursor-pointer"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  Inspect All Settings
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-1.5 text-[11px]">
+                {selectedProject.detected_intent.source_printer_model && (
+                  <div>
+                    <span className="text-slate-400">Source Printer: </span>
+                    <span className="text-white font-medium">
+                      {selectedProject.detected_intent.source_printer_model}
+                    </span>
+                  </div>
+                )}
+                {selectedProject.detected_intent.filament_profile_name && (
+                  <div className="truncate" title={selectedProject.detected_intent.filament_profile_name}>
+                    <span className="text-slate-400">Filament Preset: </span>
+                    <span className="text-white font-medium">
+                      {selectedProject.detected_intent.filament_profile_name}
+                    </span>
+                  </div>
+                )}
+                {selectedProject.detected_intent.process_profile_name && (
+                  <div className="truncate" title={selectedProject.detected_intent.process_profile_name}>
+                    <span className="text-slate-400">Process Preset: </span>
+                    <span className="text-white font-medium">
+                      {selectedProject.detected_intent.process_profile_name}
+                    </span>
+                  </div>
+                )}
+                {(selectedProject.detected_intent.nozzle_temperature ||
+                  selectedProject.detected_intent.bed_temperature) && (
+                  <div>
+                    <span className="text-slate-400">Temps: </span>
+                    <span className="text-cyan-200 font-mono">
+                      {selectedProject.detected_intent.nozzle_temperature ?? "—"}°C /{" "}
+                      {selectedProject.detected_intent.bed_temperature ?? "—"}°C
+                      {selectedProject.detected_intent.chamber_temperature
+                        ? ` / ${selectedProject.detected_intent.chamber_temperature}°C ch`
+                        : ""}
+                    </span>
+                  </div>
+                )}
+                {selectedProject.detected_intent.outer_wall_speed && (
+                  <div>
+                    <span className="text-slate-400">Speeds (Out/Infill): </span>
+                    <span className="text-slate-200 font-mono">
+                      {selectedProject.detected_intent.outer_wall_speed} /{" "}
+                      {selectedProject.detected_intent.sparse_infill_speed ?? "—"} mm/s
+                    </span>
+                  </div>
+                )}
+                {(selectedProject.detected_intent.fan_min_speed !== null &&
+                  selectedProject.detected_intent.fan_min_speed !== undefined) ||
+                (selectedProject.detected_intent.fan_max_speed !== null &&
+                  selectedProject.detected_intent.fan_max_speed !== undefined) ? (
+                  <div>
+                    <span className="text-slate-400">Cooling Fan: </span>
+                    <span className="text-slate-200 font-mono">
+                      {selectedProject.detected_intent.fan_min_speed ?? "—"}–
+                      {selectedProject.detected_intent.fan_max_speed ?? "—"}%
+                    </span>
+                  </div>
+                ) : null}
+                {(selectedProject.detected_intent.top_shell_layers !== null &&
+                  selectedProject.detected_intent.top_shell_layers !== undefined) && (
+                  <div>
+                    <span className="text-slate-400">Shells (T/B): </span>
+                    <span className="text-slate-200 font-mono">
+                      {selectedProject.detected_intent.top_shell_layers} /{" "}
+                      {selectedProject.detected_intent.bottom_shell_layers ?? "—"}
+                    </span>
+                  </div>
+                )}
+                {selectedProject.detected_intent.support_type && (
+                  <div>
+                    <span className="text-slate-400">Supports: </span>
+                    <span className="text-slate-200">
+                      {selectedProject.detected_intent.supports_enabled ? "On" : "Off"} (
+                      {selectedProject.detected_intent.support_type})
+                    </span>
+                  </div>
+                )}
+                {selectedProject.detected_intent.brim_type && (
+                  <div>
+                    <span className="text-slate-400">Brim: </span>
+                    <span className="text-slate-200">
+                      {selectedProject.detected_intent.brim_type}
+                      {selectedProject.detected_intent.brim_width
+                        ? ` (${selectedProject.detected_intent.brim_width}mm)`
+                        : ""}
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-xs text-slate-400 mb-1">Target Material</label>
               <select
                 value={material}
-                onChange={(e) => setMaterial(e.target.value)}
+                onChange={(e) => {
+                  setMaterial(e.target.value);
+                  setManualOverrideDirty(true);
+                  setOverrides((o) => ({ ...o, preserve_3mf_settings: false }));
+                }}
                 className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
               >
                 {materialOptions.map((mat) => (
@@ -402,7 +595,11 @@ export function SliceStagePage() {
               <label className="block text-xs text-slate-400 mb-1">Nozzle Size</label>
               <select
                 value={nozzleDiameter}
-                onChange={(e) => setNozzleDiameter(Number(e.target.value))}
+                onChange={(e) => {
+                  setNozzleDiameter(Number(e.target.value));
+                  setManualOverrideDirty(true);
+                  setOverrides((o) => ({ ...o, preserve_3mf_settings: false }));
+                }}
                 className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
               >
                 {[0.2, 0.4, 0.6, 0.8].map((n) => (
@@ -416,7 +613,11 @@ export function SliceStagePage() {
               <label className="block text-xs text-slate-400 mb-1">Extruders / Colors</label>
               <select
                 value={colorCount}
-                onChange={(e) => setColorCount(Number(e.target.value))}
+                onChange={(e) => {
+                  setColorCount(Number(e.target.value));
+                  setManualOverrideDirty(true);
+                  setOverrides((o) => ({ ...o, preserve_3mf_settings: false }));
+                }}
                 className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
               >
                 {[1, 2, 3, 4].map((c) => (
@@ -437,9 +638,14 @@ export function SliceStagePage() {
                 min="0.08"
                 max="0.6"
                 value={overrides.layer_height}
-                onChange={(e) =>
-                  setOverrides((o) => ({ ...o, layer_height: Number(e.target.value) || 0.2 }))
-                }
+                onChange={(e) => {
+                  setManualOverrideDirty(true);
+                  setOverrides((o) => ({
+                    ...o,
+                    layer_height: Number(e.target.value) || 0.2,
+                    preserve_3mf_settings: false,
+                  }));
+                }}
                 className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
               />
             </div>
@@ -450,9 +656,14 @@ export function SliceStagePage() {
                 min="1"
                 max="15"
                 value={overrides.wall_loops}
-                onChange={(e) =>
-                  setOverrides((o) => ({ ...o, wall_loops: Number(e.target.value) || 3 }))
-                }
+                onChange={(e) => {
+                  setManualOverrideDirty(true);
+                  setOverrides((o) => ({
+                    ...o,
+                    wall_loops: Number(e.target.value) || 3,
+                    preserve_3mf_settings: false,
+                  }));
+                }}
                 className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
               />
             </div>
@@ -463,9 +674,14 @@ export function SliceStagePage() {
                 min="0"
                 max="100"
                 value={overrides.infill_percent}
-                onChange={(e) =>
-                  setOverrides((o) => ({ ...o, infill_percent: Number(e.target.value) || 15 }))
-                }
+                onChange={(e) => {
+                  setManualOverrideDirty(true);
+                  setOverrides((o) => ({
+                    ...o,
+                    infill_percent: Number(e.target.value) || 15,
+                    preserve_3mf_settings: false,
+                  }));
+                }}
                 className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
               />
             </div>
@@ -473,9 +689,14 @@ export function SliceStagePage() {
               <label className="block text-xs text-slate-400 mb-1">Pattern</label>
               <select
                 value={overrides.infill_pattern}
-                onChange={(e) =>
-                  setOverrides((o) => ({ ...o, infill_pattern: e.target.value }))
-                }
+                onChange={(e) => {
+                  setManualOverrideDirty(true);
+                  setOverrides((o) => ({
+                    ...o,
+                    infill_pattern: e.target.value,
+                    preserve_3mf_settings: false,
+                  }));
+                }}
                 className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
               >
                 <option value="gyroid">Gyroid</option>
@@ -491,9 +712,14 @@ export function SliceStagePage() {
               <input
                 type="checkbox"
                 checked={overrides.supports_enabled}
-                onChange={(e) =>
-                  setOverrides((o) => ({ ...o, supports_enabled: e.target.checked }))
-                }
+                onChange={(e) => {
+                  setManualOverrideDirty(true);
+                  setOverrides((o) => ({
+                    ...o,
+                    supports_enabled: e.target.checked,
+                    preserve_3mf_settings: false,
+                  }));
+                }}
               />
               Enable Supports
             </label>
@@ -501,9 +727,14 @@ export function SliceStagePage() {
               <input
                 type="checkbox"
                 checked={overrides.brim_enabled}
-                onChange={(e) =>
-                  setOverrides((o) => ({ ...o, brim_enabled: e.target.checked }))
-                }
+                onChange={(e) => {
+                  setManualOverrideDirty(true);
+                  setOverrides((o) => ({
+                    ...o,
+                    brim_enabled: e.target.checked,
+                    preserve_3mf_settings: false,
+                  }));
+                }}
               />
               Add Outer Brim
             </label>
@@ -708,11 +939,73 @@ export function SliceStagePage() {
                   </div>
                   <p className="text-xs text-slate-400 mt-0.5">
                     {batch.target_material} • {batch.nozzle_diameter}mm nozzle •{" "}
-                    {batch.overrides.layer_height}mm layers • {batch.overrides.infill_percent}% infill •{" "}
+                    {batch.overrides.layer_height}mm layers • {batch.overrides.wall_loops} walls •{" "}
+                    {batch.overrides.infill_percent}% {batch.overrides.infill_pattern} •{" "}
                     {batch.artifacts.length} unique slices → {batch.staged_files.length} staged printer files
                   </p>
                 </div>
               </div>
+
+              {/* Carried-Over Settings Strip from Main Slicer */}
+              {batch.source_intent?.has_project_settings && (
+                <div className="rounded-xl border border-slate-800 bg-slate-950/70 px-3.5 py-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-slate-300">
+                  <span className="font-semibold text-indigo-300">
+                    Carried Over ({batch.source_intent.config_keys_found} keys):
+                  </span>
+                  {batch.source_intent.source_printer_model && (
+                    <span>
+                      From <strong className="text-white">{batch.source_intent.source_printer_model}</strong>
+                    </span>
+                  )}
+                  {(batch.source_intent.nozzle_temperature || batch.source_intent.bed_temperature) && (
+                    <span>
+                      Temps:{" "}
+                      <strong className="text-cyan-200 font-mono">
+                        {batch.source_intent.nozzle_temperature ?? "—"}°C /{" "}
+                        {batch.source_intent.bed_temperature ?? "—"}°C
+                      </strong>
+                    </span>
+                  )}
+                  {batch.source_intent.outer_wall_speed && (
+                    <span>
+                      Outer Wall:{" "}
+                      <strong className="text-white font-mono">
+                        {batch.source_intent.outer_wall_speed} mm/s
+                      </strong>
+                    </span>
+                  )}
+                  {(batch.source_intent.fan_min_speed !== null &&
+                    batch.source_intent.fan_min_speed !== undefined) && (
+                    <span>
+                      Fan:{" "}
+                      <strong className="text-white font-mono">
+                        {batch.source_intent.fan_min_speed}–
+                        {batch.source_intent.fan_max_speed ?? "—"}%
+                      </strong>
+                    </span>
+                  )}
+                  <span>
+                    Supports:{" "}
+                    <strong className="text-white">
+                      {batch.overrides.supports_enabled
+                        ? batch.source_intent.support_type || "On"
+                        : "Off"}
+                    </strong>
+                  </span>
+                  <span>
+                    Brim:{" "}
+                    <strong className="text-white">
+                      {batch.overrides.brim_enabled
+                        ? `${batch.source_intent.brim_type || "On"}${
+                            batch.source_intent.brim_width
+                              ? ` ${batch.source_intent.brim_width}mm`
+                              : ""
+                          }`
+                        : "Off"}
+                    </strong>
+                  </span>
+                </div>
+              )}
 
               {/* Deduplicated Artifacts Grid */}
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
@@ -761,12 +1054,27 @@ export function SliceStagePage() {
                             <span>•</span>
                             <span>{formatBytes(art.file_size_bytes)}</span>
                           </p>
-                          <a
-                            href={api.artifactDownloadUrl(art.id)}
-                            className="inline-flex items-center gap-1 text-[11px] font-medium text-cyan-400 hover:text-cyan-300"
-                          >
-                            <Download className="w-3 h-3" /> Download
-                          </a>
+                          <div className="flex flex-wrap items-center gap-3 pt-0.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setInspectorTarget({
+                                  mode: "artifact",
+                                  artifactId: art.id,
+                                  title: `Settings Verification — ${art.profile_name}`,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-300 hover:text-indigo-200 cursor-pointer"
+                            >
+                              <SlidersHorizontal className="w-3 h-3" /> Inspect Settings
+                            </button>
+                            <a
+                              href={api.artifactDownloadUrl(art.id)}
+                              className="inline-flex items-center gap-1 text-[11px] font-medium text-cyan-400 hover:text-cyan-300"
+                            >
+                              <Download className="w-3 h-3" /> Download
+                            </a>
+                          </div>
                         </>
                       ) : art.status === "failed" ? (
                         <p className="text-[11px] text-rose-300 line-clamp-2">
@@ -805,6 +1113,13 @@ export function SliceStagePage() {
           ))
         )}
       </div>
+
+      {inspectorTarget && (
+        <SettingsInspectorModal
+          target={inspectorTarget}
+          onClose={() => setInspectorTarget(null)}
+        />
+      )}
     </div>
   );
 }

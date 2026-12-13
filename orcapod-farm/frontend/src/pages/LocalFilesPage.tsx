@@ -9,11 +9,16 @@ import {
   HardDrive,
   Play,
   RefreshCw,
+  SlidersHorizontal,
   Trash2,
   Upload,
 } from "lucide-react";
 import { ADAPTER_LABELS, api } from "../api/client";
 import type { Printer, StagedPrinterFile } from "../api/types";
+import {
+  SettingsInspectorModal,
+  type SettingsInspectorTarget,
+} from "../components/SettingsInspectorModal";
 
 function formatDuration(seconds: number | null): string {
   if (!seconds || seconds <= 0) return "—";
@@ -31,6 +36,7 @@ export function LocalFilesPage() {
   const [slotChoiceByFile, setSlotChoiceByFile] = useState<Record<number, number>>({});
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [inspectorTarget, setInspectorTarget] = useState<SettingsInspectorTarget | null>(null);
 
   const printersQuery = useQuery({ queryKey: ["printers"], queryFn: api.listPrinters });
   const filesQuery = useQuery({
@@ -394,13 +400,29 @@ export function LocalFilesPage() {
 
                   <div className="flex items-center gap-2 ml-auto">
                     {file.artifact_id && (
-                      <a
-                        href={api.artifactDownloadUrl(file.artifact_id)}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-cyan-300 hover:bg-slate-800"
-                        title="Download file"
-                      >
-                        <Download className="w-4 h-4" />
-                      </a>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setInspectorTarget({
+                              mode: "artifact",
+                              artifactId: file.artifact_id!,
+                              title: `Settings Verification — ${file.printer_name}`,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-700 bg-slate-950 hover:bg-slate-800 text-[11px] text-indigo-300 cursor-pointer"
+                          title="Inspect sliced settings carried over from OrcaSlicer"
+                        >
+                          <SlidersHorizontal className="w-3 h-3" /> Settings
+                        </button>
+                        <a
+                          href={api.artifactDownloadUrl(file.artifact_id)}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-cyan-300 hover:bg-slate-800"
+                          title="Download file"
+                        >
+                          <Download className="w-4 h-4" />
+                        </a>
+                      </>
                     )}
                     <button
                       type="button"
@@ -421,6 +443,13 @@ export function LocalFilesPage() {
             );
           })}
         </div>
+      )}
+
+      {inspectorTarget && (
+        <SettingsInspectorModal
+          target={inspectorTarget}
+          onClose={() => setInspectorTarget(null)}
+        />
       )}
     </div>
   );

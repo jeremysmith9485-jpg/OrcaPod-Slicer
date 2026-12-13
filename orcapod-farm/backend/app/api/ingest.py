@@ -11,7 +11,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from sqlalchemy.orm import Session
 
-from app.api.slicer import _get_settings, _load_batch_or_404, _serialize_batch
+from app.api.slicer import _get_settings, _load_batch_or_404, _serialize_batch, intent_to_schema
 from app.config import detect_orcaslicer_bin
 from app.db.database import get_db
 from app.db.models import PrinterProfile, SliceBatch, SlicedArtifact
@@ -29,30 +29,6 @@ from app.slicer.project_3mf import extract_3mf_project_intent
 from app.slicer.runner import execute_slice_batch, safe_slug
 
 router = APIRouter(tags=["ingest"])
-
-
-def _intent_to_schema(intent: object) -> Extracted3mfIntentRead:
-    return Extracted3mfIntentRead(
-        is_3mf=getattr(intent, "is_3mf", False),
-        has_project_settings=getattr(intent, "has_project_settings", False),
-        material=getattr(intent, "material", None),
-        nozzle_diameter=getattr(intent, "nozzle_diameter", None),
-        layer_height=getattr(intent, "layer_height", None),
-        wall_loops=getattr(intent, "wall_loops", None),
-        infill_percent=getattr(intent, "infill_percent", None),
-        infill_pattern=getattr(intent, "infill_pattern", None),
-        supports_enabled=getattr(intent, "supports_enabled", None),
-        brim_enabled=getattr(intent, "brim_enabled", None),
-        color_count=getattr(intent, "color_count", None),
-        filament_colors=list(getattr(intent, "filament_colors", [])),
-        source_printer_model=getattr(intent, "source_printer_model", None),
-        nozzle_temperature=getattr(intent, "nozzle_temperature", None),
-        bed_temperature=getattr(intent, "bed_temperature", None),
-        chamber_temperature=getattr(intent, "chamber_temperature", None),
-        filament_profile_name=getattr(intent, "filament_profile_name", None),
-        process_profile_name=getattr(intent, "process_profile_name", None),
-        config_keys_found=getattr(intent, "config_keys_found", 0),
-    )
 
 
 @router.get("/ingest/orcaslicer-config", response_model=OrcaSlicerBridgeConfigRead)
@@ -140,7 +116,7 @@ async def ingest_from_orcaslicer(
         tmp_path.unlink(missing_ok=True)
 
     intent = extract_3mf_project_intent(Path(project.source_path))
-    intent_schema = _intent_to_schema(intent)
+    intent_schema = intent_to_schema(intent)
 
     applied_material = (material or intent.material or "PLA").strip().upper()
     applied_nozzle = nozzle_diameter or intent.nozzle_diameter or 0.4

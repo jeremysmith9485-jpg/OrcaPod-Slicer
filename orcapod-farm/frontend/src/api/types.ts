@@ -185,7 +185,59 @@ export interface Extracted3mfIntent {
   chamber_temperature?: number | null;
   filament_profile_name?: string | null;
   process_profile_name?: string | null;
+  initial_layer_height?: number | null;
+  top_shell_layers?: number | null;
+  bottom_shell_layers?: number | null;
+  support_type?: string | null;
+  brim_type?: string | null;
+  brim_width?: number | null;
+  outer_wall_speed?: number | null;
+  inner_wall_speed?: number | null;
+  sparse_infill_speed?: number | null;
+  fan_min_speed?: number | null;
+  fan_max_speed?: number | null;
+  curr_bed_type?: string | null;
+  nozzle_temperature_initial_layer?: number | null;
+  bed_temperature_initial_layer?: number | null;
+  retraction_length?: number | null;
+  flow_ratio?: number | null;
   config_keys_found: number;
+}
+
+export interface SettingComparisonItem {
+  key: string;
+  label: string;
+  category: string;
+  source_value: string | null;
+  artifact_value: string | null;
+  matched: boolean;
+}
+
+export interface ProjectSettingsResponse {
+  project_id: number;
+  project_name: string;
+  source_filename: string;
+  detected_intent: Extracted3mfIntent;
+  raw_settings: Record<string, string>;
+}
+
+export interface ArtifactSettingsInspection {
+  artifact_id: number;
+  profile_name: string;
+  profile_slug: string;
+  output_format: string;
+  artifact_filename: string;
+  preserve_3mf_settings: boolean;
+  source_printer_model: string | null;
+  target_printer_model: string | null;
+  target_gcode_flavor: string | null;
+  target_nozzle_diameter: string | null;
+  source_keys_count: number;
+  artifact_keys_count: number;
+  matched_count: number;
+  compared_count: number;
+  comparisons: SettingComparisonItem[];
+  raw_artifact_settings: Record<string, string>;
 }
 
 export interface Project {
@@ -316,6 +368,7 @@ export interface SliceBatch {
   error_message: string | null;
   created_at: string;
   completed_at: string | null;
+  source_intent?: Extracted3mfIntent | null;
   artifacts: SlicedArtifact[];
   staged_files: StagedPrinterFile[];
 }

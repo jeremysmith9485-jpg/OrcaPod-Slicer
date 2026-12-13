@@ -26,6 +26,7 @@ public:
 
     void set_banner_status(const std::string& text);
     void navigate_to_tab(const std::string& tab_slug);
+    void refresh_farm_data();
     void reload_farm_view();
 
 private:

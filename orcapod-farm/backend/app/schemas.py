@@ -341,6 +341,22 @@ class Extracted3mfIntentRead(BaseModel):
     chamber_temperature: int | None = None
     filament_profile_name: str | None = None
     process_profile_name: str | None = None
+    initial_layer_height: float | None = None
+    top_shell_layers: int | None = None
+    bottom_shell_layers: int | None = None
+    support_type: str | None = None
+    brim_type: str | None = None
+    brim_width: float | None = None
+    outer_wall_speed: float | None = None
+    inner_wall_speed: float | None = None
+    sparse_infill_speed: float | None = None
+    fan_min_speed: int | None = None
+    fan_max_speed: int | None = None
+    curr_bed_type: str | None = None
+    nozzle_temperature_initial_layer: int | None = None
+    bed_temperature_initial_layer: int | None = None
+    retraction_length: float | None = None
+    flow_ratio: float | None = None
     config_keys_found: int = 0
 
 
@@ -495,8 +511,45 @@ class SliceBatchRead(BaseModel):
     error_message: str | None
     created_at: datetime
     completed_at: datetime | None
+    source_intent: Extracted3mfIntentRead | None = None
     artifacts: list[SlicedArtifactRead]
     staged_files: list[StagedPrinterFileRead]
+
+
+class SettingComparisonItem(BaseModel):
+    key: str
+    label: str
+    category: str
+    source_value: str | None = None
+    artifact_value: str | None = None
+    matched: bool
+
+
+class ProjectSettingsRead(BaseModel):
+    project_id: int
+    project_name: str
+    source_filename: str
+    detected_intent: Extracted3mfIntentRead
+    raw_settings: dict[str, str]
+
+
+class ArtifactSettingsInspectionRead(BaseModel):
+    artifact_id: int
+    profile_name: str
+    profile_slug: str
+    output_format: str
+    artifact_filename: str
+    preserve_3mf_settings: bool
+    source_printer_model: str | None = None
+    target_printer_model: str | None = None
+    target_gcode_flavor: str | None = None
+    target_nozzle_diameter: str | None = None
+    source_keys_count: int
+    artifact_keys_count: int
+    matched_count: int
+    compared_count: int
+    comparisons: list[SettingComparisonItem]
+    raw_artifact_settings: dict[str, str]
 
 
 # --- Telemetry, Storage Sync, Remote Start & Control (Milestone 3) ---
