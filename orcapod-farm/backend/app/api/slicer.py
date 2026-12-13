@@ -6,6 +6,7 @@ import json
 import shutil
 import tempfile
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile, status
@@ -51,7 +52,7 @@ from app.slicer.project_3mf import (
     extract_raw_settings_from_file,
     format_setting_value,
 )
-from app.slicer.runner import execute_slice_batch, format_sliced_filename
+from app.slicer.runner import execute_slice_batch, format_sliced_filename, request_cancel_batch
 
 router = APIRouter(tags=["slicer"])
 
@@ -150,6 +151,24 @@ def _serialize_batch(db: Session, batch: SliceBatch) -> SliceBatchRead:
         except json.JSONDecodeError:
             overrides_dict = {}
 
+    selected_printers: list[Printer] = []
+    if batch.selected_printer_ids_json:
+        try:
+            selected_ids = json.loads(batch.selected_printer_ids_json)
+        except json.JSONDecodeError:
+            selected_ids = []
+        if selected_ids:
+            selected_printers = list(
+                db.scalars(
+                    select(Printer)
+                    .options(joinedload(Printer.profile))
+                    .where(Printer.id.in_(selected_ids))
+                    .order_by(Printer.id)
+                )
+                .unique()
+                .all()
+            )
+
     artifacts_read = [
         SlicedArtifactRead(
             id=art.id,
@@ -168,6 +187,12 @@ def _serialize_batch(db: Session, batch: SliceBatch) -> SliceBatchRead:
             error_message=art.error_message,
             slice_duration_ms=art.slice_duration_ms,
             created_at=art.created_at,
+            target_printer_names=[
+                p.name
+                for p in selected_printers
+                if p.profile.slug == art.printer_profile.slug
+                and abs(p.nozzle_diameter - art.nozzle_diameter) <= 0.01
+            ],
         )
         for art in sorted(batch.artifacts, key=lambda a: a.id)
     ]
@@ -463,15 +488,15 @@ def create_slice_batch(
     db.add(batch)
     db.flush()
 
-    # Deduplicate selected printers by (profile_id, nozzle_diameter)
-    seen_targets: dict[tuple[int, float], PrinterProfile] = {}
+    # Deduplicate selected printers by (profile.slug, nozzle_diameter)
+    seen_targets: dict[tuple[str, float], PrinterProfile] = {}
     for p in selected_printers:
-        key = (p.profile_id, round(p.nozzle_diameter, 2))
+        key = (p.profile.slug, round(p.nozzle_diameter, 2))
         if key not in seen_targets:
             seen_targets[key] = p.profile
 
     object_stem = Path(project.name).stem
-    for (_profile_id, nozzle), profile in seen_targets.items():
+    for (_profile_slug, nozzle), profile in seen_targets.items():
         ext = profile.output_format
         filename = format_sliced_filename(
             object_name=object_stem,
@@ -545,6 +570,23 @@ def get_slice_batch(batch_id: int, db: Session = Depends(get_db)) -> SliceBatchR
     """Fetch a single slice batch and its artifact/staging progress."""
     batch = _load_batch_or_404(db, batch_id)
     return _serialize_batch(db, batch)
+
+
+@router.post("/slice/batches/{batch_id}/cancel", response_model=SliceBatchRead)
+def cancel_slice_batch(batch_id: int, db: Session = Depends(get_db)) -> SliceBatchRead:
+    """Cancel an active or queued slice batch so remaining targets do not execute."""
+    batch = _load_batch_or_404(db, batch_id)
+    if batch.status in ("queued", "running"):
+        request_cancel_batch(batch_id)
+        batch.status = "cancelled"
+        batch.error_message = batch.error_message or "Cancelled by user."
+        batch.completed_at = datetime.now(timezone.utc)
+        for art in batch.artifacts:
+            if art.status == "queued":
+                art.status = "cancelled"
+        db.commit()
+    db.expire_all()
+    return _serialize_batch(db, _load_batch_or_404(db, batch_id))
 
 
 @router.get("/slice/artifacts/{artifact_id}/download")

@@ -478,6 +478,7 @@ class SlicedArtifactRead(BaseModel):
     error_message: str | None
     slice_duration_ms: int | None
     created_at: datetime
+    target_printer_names: list[str] = []
 
 
 class StagedPrinterFileRead(BaseModel):

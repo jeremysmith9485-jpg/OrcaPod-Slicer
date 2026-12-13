@@ -335,6 +335,7 @@ export interface SlicedArtifact {
   error_message: string | null;
   slice_duration_ms: number | null;
   created_at: string;
+  target_printer_names?: string[];
 }
 
 export interface StagedPrinterFile {

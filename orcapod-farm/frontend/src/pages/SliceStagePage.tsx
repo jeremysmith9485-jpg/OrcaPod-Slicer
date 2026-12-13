@@ -264,6 +264,13 @@ export function SliceStagePage() {
     },
   });
 
+  const cancelBatchMutation = useMutation({
+    mutationFn: (batchId: number) => api.cancelSliceBatch(batchId),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["slice-batches"] });
+    },
+  });
+
   const handleFiles = (files: FileList | null) => {
     if (!files || files.length === 0) return;
     uploadMutation.mutate(files[0]);
@@ -942,6 +949,8 @@ export function SliceStagePage() {
                           ? "bg-rose-500/15 text-rose-300"
                           : batch.status === "partial_failure"
                           ? "bg-amber-500/15 text-amber-300"
+                          : batch.status === "cancelled"
+                          ? "bg-slate-700/70 text-slate-300"
                           : "bg-cyan-500/15 text-cyan-300"
                       }`}
                     >
@@ -952,9 +961,30 @@ export function SliceStagePage() {
                     {batch.target_material} • {batch.nozzle_diameter}mm nozzle •{" "}
                     {batch.overrides.layer_height}mm layers • {batch.overrides.wall_loops} walls •{" "}
                     {batch.overrides.infill_percent}% {batch.overrides.infill_pattern} •{" "}
-                    {batch.artifacts.length} unique slices → {batch.staged_files.length} staged printer files
+                    {(() => {
+                      const totalTargetPrinters = batch.artifacts.reduce(
+                        (sum, a) => sum + (a.target_printer_names?.length ?? 0),
+                        0
+                      );
+                      if (totalTargetPrinters > batch.artifacts.length) {
+                        return `${batch.artifacts.length} unique slices shared across ${totalTargetPrinters} printers (${totalTargetPrinters - batch.artifacts.length} duplicates avoided)`;
+                      }
+                      return `${batch.artifacts.length} unique slices → ${batch.staged_files.length} staged printer files`;
+                    })()}
                   </p>
                 </div>
+
+                {(batch.status === "queued" || batch.status === "running") && (
+                  <button
+                    type="button"
+                    disabled={cancelBatchMutation.isPending}
+                    onClick={() => cancelBatchMutation.mutate(batch.id)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 text-xs font-medium text-rose-300 cursor-pointer shrink-0 disabled:opacity-50"
+                  >
+                    <XCircle className="w-3.5 h-3.5" />
+                    Cancel
+                  </button>
+                )}
               </div>
 
               {/* Carried-Over Settings Strip from Main Slicer */}
@@ -1058,6 +1088,20 @@ export function SliceStagePage() {
                           {art.artifact_filename}
                         </p>
                       )}
+                      {art.target_printer_names && art.target_printer_names.length > 0 && (
+                        <p
+                          className={`text-[10px] truncate ${
+                            art.target_printer_names.length > 1
+                              ? "text-emerald-300 font-medium"
+                              : "text-slate-400"
+                          }`}
+                          title={art.target_printer_names.join(", ")}
+                        >
+                          {art.target_printer_names.length > 1
+                            ? `Shared by ${art.target_printer_names.length} printers: ${art.target_printer_names.join(", ")}`
+                            : `For: ${art.target_printer_names[0]}`}
+                        </p>
+                      )}
 
                       {art.status === "ready" ? (
                         <>
@@ -1099,6 +1143,8 @@ export function SliceStagePage() {
                         <p className="text-[11px] text-rose-300 line-clamp-2">
                           {art.error_message || "Slice failed"}
                         </p>
+                      ) : art.status === "cancelled" ? (
+                        <p className="text-[11px] text-slate-400">Cancelled</p>
                       ) : (
                         <p className="text-[11px] text-cyan-300 capitalize">{art.status}...</p>
                       )}

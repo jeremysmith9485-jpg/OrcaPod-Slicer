@@ -6,15 +6,17 @@ import json
 import shutil
 import tempfile
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
-from sqlalchemy.orm import Session
+from sqlalchemy import select
+from sqlalchemy.orm import Session, joinedload
 
 from app.api.slicer import _get_settings, _load_batch_or_404, _serialize_batch, intent_to_schema
 from app.config import detect_orcaslicer_bin
 from app.db.database import get_db
-from app.db.models import PrinterProfile, SliceBatch, SlicedArtifact
+from app.db.models import PrinterProfile, Project, SliceBatch, SlicedArtifact
 from app.schemas import (
     Extracted3mfIntentRead,
     OrcaSlicerBridgeConfigRead,
@@ -26,7 +28,7 @@ from app.schemas import (
 from app.slicer.inbox import create_project_from_file
 from app.slicer.matcher import evaluate_fleet_capabilities
 from app.slicer.project_3mf import extract_3mf_project_intent
-from app.slicer.runner import execute_slice_batch, format_sliced_filename
+from app.slicer.runner import execute_slice_batch, format_sliced_filename, request_cancel_batch
 
 router = APIRouter(tags=["ingest"])
 
@@ -164,6 +166,31 @@ async def ingest_from_orcaslicer(
 
     batch_read: SliceBatchRead | None = None
     if auto_slice and capable_printers:
+        active_same_name = list(
+            db.scalars(
+                select(SliceBatch)
+                .join(Project, SliceBatch.project_id == Project.id)
+                .options(joinedload(SliceBatch.artifacts))
+                .where(
+                    Project.name == project.name,
+                    SliceBatch.status.in_(("queued", "running")),
+                )
+            )
+            .unique()
+            .all()
+        )
+        now = datetime.now(timezone.utc)
+        for old_batch in active_same_name:
+            request_cancel_batch(old_batch.id)
+            old_batch.status = "cancelled"
+            old_batch.error_message = "Superseded by newer slice"
+            old_batch.completed_at = now
+            for old_art in old_batch.artifacts:
+                if old_art.status == "queued":
+                    old_art.status = "cancelled"
+        if active_same_name:
+            db.flush()
+
         batch = SliceBatch(
             project_id=project.id,
             filament_id=None,
@@ -177,14 +204,14 @@ async def ingest_from_orcaslicer(
         db.add(batch)
         db.flush()
 
-        seen_targets: dict[tuple[int, float], PrinterProfile] = {}
+        seen_targets: dict[tuple[str, float], PrinterProfile] = {}
         for printer in capable_printers:
-            key = (printer.profile_id, round(printer.nozzle_diameter, 2))
+            key = (printer.profile.slug, round(printer.nozzle_diameter, 2))
             if key not in seen_targets:
                 seen_targets[key] = printer.profile
 
         object_stem = Path(project.name).stem
-        for (_profile_id, nozzle), profile in seen_targets.items():
+        for (_profile_slug, nozzle), profile in seen_targets.items():
             ext = profile.output_format
             art_filename = format_sliced_filename(
                 object_name=object_stem,

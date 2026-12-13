@@ -21,6 +21,7 @@ from app.config import Settings, get_settings
 from app.db.database import create_db_engine, create_session_factory, get_db, init_db
 from app.seed.defaults import seed_defaults
 from app.slicer.inbox import scan_inbox_directory
+from app.slicer.runner import recover_interrupted_batches
 
 
 class SPAStaticFiles(StaticFiles):
@@ -83,6 +84,7 @@ def create_app(
         init_db(engine)
         with session_factory() as db:
             seed_defaults(db)
+            recover_interrupted_batches(db)
             try:
                 scan_inbox_directory(db, settings)
             except Exception:  # noqa: BLE001

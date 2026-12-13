@@ -10,11 +10,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import xml.etree.ElementTree as ET
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -95,6 +97,78 @@ CliRunnerFn = Callable[
     ],
     SliceExecutionResult,
 ]
+
+
+_GLOBAL_SEMAPHORE_LOCK = threading.Lock()
+_GLOBAL_SLICE_SEMAPHORE: threading.BoundedSemaphore | None = None
+_GLOBAL_SLICE_LIMIT: int = 0
+_CANCEL_LOCK = threading.Lock()
+_CANCELLED_BATCHES: set[int] = set()
+
+
+class _BatchCancelledError(Exception):
+    """Internal signal raised when a slice batch is cancelled mid-execution."""
+
+
+def request_cancel_batch(batch_id: int) -> None:
+    """Signal a running or queued batch to stop before slicing further artifacts."""
+    with _CANCEL_LOCK:
+        _CANCELLED_BATCHES.add(batch_id)
+
+
+def is_batch_cancelled(batch_id: int) -> bool:
+    """Return True if cancellation was requested for the given batch."""
+    with _CANCEL_LOCK:
+        return batch_id in _CANCELLED_BATCHES
+
+
+def clear_cancel_batch(batch_id: int) -> None:
+    """Remove batch ID from the active cancellation set once execution exits."""
+    with _CANCEL_LOCK:
+        _CANCELLED_BATCHES.discard(batch_id)
+
+
+@contextmanager
+def _acquire_global_slice_slot(max_workers: int) -> Iterator[None]:
+    """Serialize or cap concurrent OrcaSlicer executions across ALL active batches."""
+    global _GLOBAL_SLICE_SEMAPHORE, _GLOBAL_SLICE_LIMIT
+    limit = max(1, int(max_workers or 1))
+    with _GLOBAL_SEMAPHORE_LOCK:
+        if _GLOBAL_SLICE_SEMAPHORE is None or _GLOBAL_SLICE_LIMIT != limit:
+            _GLOBAL_SLICE_SEMAPHORE = threading.BoundedSemaphore(limit)
+            _GLOBAL_SLICE_LIMIT = limit
+        sem = _GLOBAL_SLICE_SEMAPHORE
+    sem.acquire()
+    try:
+        yield
+    finally:
+        sem.release()
+
+
+def recover_interrupted_batches(db: Session) -> int:
+    """Mark any orphaned queued/running batches from a prior process exit as cancelled."""
+    active_batches = list(
+        db.scalars(
+            select(SliceBatch)
+            .options(joinedload(SliceBatch.artifacts))
+            .where(SliceBatch.status.in_(("queued", "running")))
+        )
+        .unique()
+        .all()
+    )
+    if not active_batches:
+        return 0
+    now = datetime.now(timezone.utc)
+    for batch in active_batches:
+        batch.status = "cancelled"
+        if not batch.error_message:
+            batch.error_message = "Interrupted when OrcaPod closed."
+        batch.completed_at = now
+        for art in batch.artifacts:
+            if art.status in ("queued", "slicing"):
+                art.status = "cancelled"
+    db.commit()
+    return len(active_batches)
 
 
 def safe_slug(value: str) -> str:
@@ -687,6 +761,16 @@ def execute_slice_batch(
         batch = _load_batch_with_relations(db, batch_id)
         if batch is None:
             return
+        if is_batch_cancelled(batch_id) or batch.status == "cancelled":
+            for art in batch.artifacts:
+                if art.status in ("queued", "slicing"):
+                    art.status = "cancelled"
+            batch.status = "cancelled"
+            batch.completed_at = batch.completed_at or datetime.now(timezone.utc)
+            db.commit()
+            clear_cancel_batch(batch_id)
+            return
+
         batch.status = "running"
         db.commit()
 
@@ -728,14 +812,14 @@ def execute_slice_batch(
             ).all()
             custom_fil_paths = {m.printer_profile_id: m.orca_filament_json_path for m in mappings}
 
-        # Group selected printers by deduplicated artifact ID (leave initial status queued for live progress)
+        # Group selected printers by deduplicated (profile.slug, nozzle)
         artifact_jobs: list[tuple[int, PrinterProfile, float, str, str | None]] = []
         printer_ids_by_artifact_id: dict[int, list[int]] = {}
         for artifact in sorted(batch.artifacts, key=lambda a: a.id):
             matching_ids = [
                 p.id
                 for p in printers
-                if p.profile_id == artifact.printer_profile_id
+                if (p.profile.slug == artifact.printer_profile.slug)
                 and abs(p.nozzle_diameter - artifact.nozzle_diameter) <= 0.01
             ]
             printer_ids_by_artifact_id[artifact.id] = matching_ids
@@ -755,6 +839,7 @@ def execute_slice_batch(
 
     ready_count = 0
     failed_count = 0
+    cancelled = False
 
     def _run_one(
         artifact_id: int,
@@ -763,27 +848,38 @@ def execute_slice_batch(
         filename: str,
         custom_fil_path: str | None,
     ) -> SliceExecutionResult:
-        _mark_artifact_slicing(session_factory, artifact_id)
-        return runner(
-            project_path,
-            profile,
-            nozzle,
-            req,
-            overrides,
-            color_count,
-            batch_vault_dir,
-            filename,
-            settings,
-            custom_fil_path,
-        )
+        if is_batch_cancelled(batch_id):
+            raise _BatchCancelledError()
+        with _acquire_global_slice_slot(settings.slicer_max_workers):
+            if is_batch_cancelled(batch_id):
+                raise _BatchCancelledError()
+            _mark_artifact_slicing(session_factory, artifact_id)
+            return runner(
+                project_path,
+                profile,
+                nozzle,
+                req,
+                overrides,
+                color_count,
+                batch_vault_dir,
+                filename,
+                settings,
+                custom_fil_path,
+            )
 
     max_workers = max(1, min(settings.slicer_max_workers, len(artifact_jobs) or 1))
     if max_workers == 1:
         for artifact_id, profile, nozzle, filename, custom_fil_path in artifact_jobs:
+            if is_batch_cancelled(batch_id):
+                cancelled = True
+                break
             try:
                 outcome: SliceExecutionResult | Exception = _run_one(
                     artifact_id, profile, nozzle, filename, custom_fil_path
                 )
+            except _BatchCancelledError:
+                cancelled = True
+                break
             except Exception as exc:  # noqa: BLE001
                 outcome = exc
             if _persist_artifact_outcome(
@@ -814,6 +910,9 @@ def execute_slice_batch(
                 art_id = future_map[future]
                 try:
                     outcome = future.result()
+                except _BatchCancelledError:
+                    cancelled = True
+                    continue
                 except Exception as exc:  # noqa: BLE001
                     outcome = exc
                 if _persist_artifact_outcome(
@@ -831,9 +930,15 @@ def execute_slice_batch(
     with session_factory() as db:
         batch = _load_batch_with_relations(db, batch_id)
         if batch is None:
+            clear_cancel_batch(batch_id)
             return
 
-        if failed_count == 0 and ready_count > 0:
+        if cancelled or is_batch_cancelled(batch_id) or batch.status == "cancelled":
+            for art in batch.artifacts:
+                if art.status in ("queued", "slicing"):
+                    art.status = "cancelled"
+            batch.status = "cancelled"
+        elif failed_count == 0 and ready_count > 0:
             batch.status = "completed"
         elif ready_count > 0 and failed_count > 0:
             batch.status = "partial_failure"
@@ -847,3 +952,4 @@ def execute_slice_batch(
 
         batch.completed_at = datetime.now(timezone.utc)
         db.commit()
+    clear_cancel_batch(batch_id)

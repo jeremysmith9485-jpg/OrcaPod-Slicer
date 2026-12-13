@@ -196,6 +196,8 @@ export const api = {
 
   listSliceBatches: () => request<SliceBatch[]>("/slice/batches"),
   getSliceBatch: (id: number) => request<SliceBatch>(`/slice/batches/${id}`),
+  cancelSliceBatch: (id: number) =>
+    request<SliceBatch>(`/slice/batches/${id}/cancel`, { method: "POST" }),
   getProjectSettings: (projectId: number) =>
     request<ProjectSettingsResponse>(`/projects/${projectId}/settings`),
   getArtifactSettings: (artifactId: number) =>
