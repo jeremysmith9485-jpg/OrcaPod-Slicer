@@ -35,12 +35,20 @@ OrcaPodFarmPanel::OrcaPodFarmPanel(wxWindow* parent)
         wxString::FromUTF8("OrcaPod Farm Engine: starting..."));
     m_status_text->SetForegroundColour(wxColour(226, 232, 240));
 
+    m_auto_slice_chk = new wxCheckBox(
+        toolbar,
+        wxID_ANY,
+        wxString::FromUTF8("Auto-slice farm on Slice plate"));
+    m_auto_slice_chk->SetForegroundColour(wxColour(226, 232, 240));
+    m_auto_slice_chk->SetValue(Slic3r::OrcaPod::Engine::instance().config().auto_farm_on_slice);
+
     m_slice_stage_btn = new wxButton(toolbar, wxID_ANY, wxString::FromUTF8("Farm Slice & Stage Plate"));
     m_reload_btn = new wxButton(toolbar, wxID_ANY, wxString::FromUTF8("Reload"));
     m_browser_btn = new wxButton(toolbar, wxID_ANY, wxString::FromUTF8("Open in Browser"));
     m_conn_btn = new wxButton(toolbar, wxID_ANY, wxString::FromUTF8("Farm Connection..."));
 
     tb_sizer->Add(m_status_text, 1, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, 10);
+    tb_sizer->Add(m_auto_slice_chk, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 8);
     tb_sizer->Add(m_slice_stage_btn, 0, wxALIGN_CENTER_VERTICAL | wxALL, 5);
     tb_sizer->Add(m_reload_btn, 0, wxALIGN_CENTER_VERTICAL | wxTOP | wxBOTTOM | wxRIGHT, 5);
     tb_sizer->Add(m_browser_btn, 0, wxALIGN_CENTER_VERTICAL | wxTOP | wxBOTTOM | wxRIGHT, 5);
@@ -59,9 +67,16 @@ OrcaPodFarmPanel::OrcaPodFarmPanel(wxWindow* parent)
     }
     SetSizer(root_sizer);
 
+    m_auto_slice_chk->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&) {
+        auto& eng = Slic3r::OrcaPod::Engine::instance();
+        Slic3r::OrcaPod::BridgeConfig cfg = eng.config();
+        cfg.auto_farm_on_slice = m_auto_slice_chk->GetValue();
+        eng.save_config(cfg);
+    });
+
     m_slice_stage_btn->Bind(wxEVT_BUTTON, [](wxCommandEvent&) {
         if (wxGetApp().mainframe != nullptr) {
-            wxGetApp().mainframe->send_current_plate_to_orcapod_farm(true);
+            wxGetApp().mainframe->send_current_plate_to_orcapod_farm(true, true);
         }
     });
 
@@ -196,7 +211,7 @@ void OrcaPodFarmPanel::on_open_connection_dialog(wxCommandEvent&)
         wxID_ANY,
         wxString::FromUTF8("OrcaPod Farm Connection"),
         wxDefaultPosition,
-        wxSize(460, 260));
+        wxSize(480, 295));
     auto* sizer = new wxBoxSizer(wxVERTICAL);
 
     auto* local_radio = new wxRadioButton(
@@ -222,6 +237,12 @@ void OrcaPodFarmPanel::on_open_connection_dialog(wxCommandEvent&)
         wxSize(420, -1));
     url_ctrl->Enable(cfg.use_remote);
 
+    auto* auto_farm_chk = new wxCheckBox(
+        &dlg,
+        wxID_ANY,
+        wxString::FromUTF8("Automatically slice matching farm printers when clicking Slice plate"));
+    auto_farm_chk->SetValue(cfg.auto_farm_on_slice);
+
     auto* loaded_chk = new wxCheckBox(
         &dlg,
         wxID_ANY,
@@ -234,6 +255,7 @@ void OrcaPodFarmPanel::on_open_connection_dialog(wxCommandEvent&)
     sizer->Add(local_radio, 0, wxALL, 10);
     sizer->Add(remote_radio, 0, wxLEFT | wxRIGHT, 10);
     sizer->Add(url_ctrl, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 10);
+    sizer->Add(auto_farm_chk, 0, wxLEFT | wxRIGHT | wxTOP, 10);
     sizer->Add(loaded_chk, 0, wxALL, 10);
     sizer->AddStretchSpacer(1);
     sizer->Add(dlg.CreateButtonSizer(wxOK | wxCANCEL), 0, wxALIGN_RIGHT | wxALL, 10);
@@ -244,8 +266,12 @@ void OrcaPodFarmPanel::on_open_connection_dialog(wxCommandEvent&)
     if (dlg.ShowModal() == wxID_OK) {
         cfg.use_remote = remote_radio->GetValue();
         cfg.remote_url = std::string(url_ctrl->GetValue().ToUTF8().data());
+        cfg.auto_farm_on_slice = auto_farm_chk->GetValue();
         cfg.require_loaded_filament = loaded_chk->GetValue();
         eng.save_config(cfg);
+        if (m_auto_slice_chk != nullptr) {
+            m_auto_slice_chk->SetValue(cfg.auto_farm_on_slice);
+        }
         m_url_loaded = false;
         m_loaded_base_url.clear();
         eng.start_async();

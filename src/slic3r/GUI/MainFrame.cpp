@@ -48,6 +48,7 @@
 #include <string>
 #include <sstream>
 #include <wx/base64.h>
+#include <chrono>
 #include <ctime>
 #include <boost/filesystem/operations.hpp>
 #include "slic3r/GUI/calib_dlg.hpp"
@@ -895,6 +896,8 @@ bool MainFrame::handle_global_shortcut(const KeyChord& chord)
     case Shortcut::SlicePlate:
         if (m_slice_enable) {
             wxGetApp().plater()->update(true, true);
+            if (Slic3r::OrcaPod::Engine::instance().config().auto_farm_on_slice)
+                send_current_plate_to_orcapod_farm(true, false);
             wxPostEvent(m_plater, SimpleEvent(EVT_GLTOOLBAR_SLICE_PLATE));
             m_tabpanel->SelectPageByName(TAB_ID_PREVIEW);
         }
@@ -2421,6 +2424,8 @@ wxBoxSizer* MainFrame::create_side_tools()
             #endif
 
             if (slice) {
+                if (Slic3r::OrcaPod::Engine::instance().config().auto_farm_on_slice)
+                    send_current_plate_to_orcapod_farm(true, false);
                 if (m_slice_select == eSliceAll)
                     wxPostEvent(m_plater, SimpleEvent(EVT_GLTOOLBAR_SLICE_ALL));
                 else
@@ -4501,13 +4506,15 @@ void MainFrame::set_print_button_to_default(PrintSelectType select_type)
     this->Layout();
 }
 
-void MainFrame::send_current_plate_to_orcapod_farm(bool auto_slice)
+void MainFrame::send_current_plate_to_orcapod_farm(bool auto_slice, bool switch_to_farm_tab)
 {
     if (m_plater == nullptr)
         return;
 
-    m_plater->exit_gizmo();
-    m_plater->update(true, true);
+    if (switch_to_farm_tab) {
+        m_plater->exit_gizmo();
+        m_plater->update(true, true);
+    }
 
     std::string raw_name;
     {
@@ -4523,40 +4530,65 @@ void MainFrame::send_current_plate_to_orcapod_farm(bool auto_slice)
     if (stem.empty())
         stem = "OrcaPod_Plate";
 
+    const auto stamp_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
     const boost::filesystem::path tmp_export =
-        boost::filesystem::temp_directory_path() / ("orcapod_stage_" + raw_path.filename().string());
+        boost::filesystem::temp_directory_path()
+        / ("orcapod_stage_" + std::to_string(stamp_ms) + "_" + raw_path.filename().string());
 
     if (!m_plater->export_3mf_copy(tmp_export)) {
-        wxMessageBox(
-            wxString::FromUTF8("Failed to export plate .3mf for OrcaPod Farm. Add a model to the plate first."),
-            wxString::FromUTF8("OrcaPod Farm"),
-            wxOK | wxICON_ERROR,
-            this);
+        if (switch_to_farm_tab) {
+            wxMessageBox(
+                wxString::FromUTF8("Failed to export plate .3mf for OrcaPod Farm. Add a model to the plate first."),
+                wxString::FromUTF8("OrcaPod Farm"),
+                wxOK | wxICON_ERROR,
+                this);
+        } else {
+            BOOST_LOG_TRIVIAL(warning) << "OrcaPod auto-farm: skipped empty/unexportable plate '" << stem << "'";
+        }
         return;
     }
 
-    if (m_tabpanel != nullptr)
+    if (switch_to_farm_tab && m_tabpanel != nullptr)
         m_tabpanel->SelectPageByName(TAB_ID_ORCAPOD_FARM);
 
-    if (OrcaPodFarmPanel* panel = OrcaPodFarmPanel::ensure()) {
-        panel->set_banner_status("Sending '" + stem + "' to OrcaPod Farm...");
-        panel->navigate_to_tab("slice");
+    if (switch_to_farm_tab) {
+        if (OrcaPodFarmPanel* panel = OrcaPodFarmPanel::ensure()) {
+            panel->set_banner_status("Sending '" + stem + "' to OrcaPod Farm...");
+            panel->navigate_to_tab("slice");
+        }
+    } else if (OrcaPodFarmPanel* panel = OrcaPodFarmPanel::if_built()) {
+        panel->set_banner_status("Auto-slicing '" + stem + "' across matching farm printers...");
     }
 
     Slic3r::OrcaPod::Engine::instance().ingest_plate_async(
         tmp_export,
         stem,
         auto_slice,
-        [stem](const Slic3r::OrcaPod::IngestResult& res) {
+        [stem, switch_to_farm_tab](const Slic3r::OrcaPod::IngestResult& res) {
             if (wxTheApp == nullptr)
                 return;
-            wxTheApp->CallAfter([res, stem]() {
-                if (OrcaPodFarmPanel* panel = OrcaPodFarmPanel::if_built()) {
-                    if (res.ok) {
-                        panel->set_banner_status("OrcaPod Farm: slicing & staging '" + stem + "'");
-                        panel->navigate_to_tab("slice");
-                    } else {
-                        panel->set_banner_status("OrcaPod Farm upload error: " + res.error_message);
+            wxTheApp->CallAfter([res, stem, switch_to_farm_tab]() {
+                if (res.ok) {
+                    std::string status_msg = "OrcaPod Farm: slicing & staging '" + stem + "'";
+                    try {
+                        auto parsed = nlohmann::json::parse(res.response_body);
+                        if (parsed.contains("message") && parsed["message"].is_string()) {
+                            status_msg = (switch_to_farm_tab ? "" : "Auto-sliced from Prepare: ")
+                                + parsed["message"].get<std::string>();
+                        }
+                    } catch (...) {
+                    }
+                    if (OrcaPodFarmPanel* panel = OrcaPodFarmPanel::if_built()) {
+                        panel->set_banner_status(status_msg);
+                        if (switch_to_farm_tab)
+                            panel->navigate_to_tab("slice");
+                    }
+                } else {
+                    BOOST_LOG_TRIVIAL(warning) << "OrcaPod Farm ingest failed: " << res.error_message;
+                    if (OrcaPodFarmPanel* panel = OrcaPodFarmPanel::if_built())
+                        panel->set_banner_status("OrcaPod Farm error: " + res.error_message);
+                    if (switch_to_farm_tab) {
                         wxMessageBox(
                             wxString::FromUTF8("OrcaPod Farm ingest failed: " + res.error_message),
                             wxString::FromUTF8("OrcaPod Farm"),

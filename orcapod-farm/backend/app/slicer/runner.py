@@ -34,6 +34,7 @@ from app.db.models import (
 )
 from app.slicer.matcher import MaterialRequirements, resolve_material_requirements
 from app.slicer.project_3mf import extract_3mf_project_intent
+from app.slicer.vendor_profiles import load_bundled_machine_profile
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,6 +47,7 @@ class ProcessOverrides:
     infill_pattern: str = "gyroid"
     supports_enabled: bool = False
     brim_enabled: bool = False
+    preserve_3mf_settings: bool = False
 
     @classmethod
     def from_json(cls, raw: str | None) -> ProcessOverrides:
@@ -62,6 +64,7 @@ class ProcessOverrides:
             infill_pattern=str(data.get("infill_pattern", "gyroid")),
             supports_enabled=bool(data.get("supports_enabled", False)),
             brim_enabled=bool(data.get("brim_enabled", False)),
+            preserve_3mf_settings=bool(data.get("preserve_3mf_settings", False)),
         )
 
 
@@ -150,6 +153,7 @@ def build_standalone_orca_configs(
     color_count: int = 1,
     custom_filament_json_path: str | None = None,
     preserve_3mf_settings: bool = False,
+    profiles_dir: Path | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
     """Build standalone OrcaSlicer machine, process, and filament JSONs that require no external inherits."""
     nozzle_str = f"{nozzle_diameter:g}"
@@ -160,34 +164,45 @@ def build_standalone_orca_configs(
     extruder_count = max(1, color_count) if profile.default_slot_count > 1 and color_count > 1 else 1
     nozzle_list = [nozzle_str] * extruder_count
 
-    machine: dict[str, Any] = {
-        "type": "machine",
-        "name": f"OrcaPod {profile.name}",
-        "from": "system",
-        "instantiation": "true",
-        "gcode_flavor": _gcode_flavor_for_profile(profile),
-        "printable_area": _printable_area_for_profile(profile),
-        "printable_height": f"{profile.bed_z:g}",
-        "nozzle_diameter": nozzle_list,
-        "curr_bed_type": "Textured PEI Plate",
-        "use_relative_e_distances": "1",
-        "before_layer_change_gcode": "G92 E0",
-        "layer_gcode": "G92 E0",
-        "machine_start_gcode": (
-            "G28\n"
-            "M109 S[nozzle_temperature_initial_layer]\n"
-            "M190 S[bed_temperature_initial_layer_single]\n"
-        ),
-        "machine_end_gcode": "M104 S0\nM140 S0\nG91\nG1 Z10 F600\nG90\nM84\n",
-    }
+    bundled_machine = load_bundled_machine_profile(profile, nozzle_diameter, profiles_dir)
+    if bundled_machine is not None:
+        machine = bundled_machine
+    else:
+        machine = {
+            "type": "machine",
+            "name": f"OrcaPod {profile.name}",
+            "from": "system",
+            "instantiation": "true",
+            "gcode_flavor": _gcode_flavor_for_profile(profile),
+            "printable_area": _printable_area_for_profile(profile),
+            "printable_height": f"{profile.bed_z:g}",
+            "nozzle_diameter": nozzle_list,
+            "curr_bed_type": "Textured PEI Plate",
+            "use_relative_e_distances": "1",
+            "before_layer_change_gcode": "G92 E0",
+            "layer_gcode": "G92 E0",
+            "machine_start_gcode": (
+                "G28\n"
+                "M109 S[nozzle_temperature_initial_layer]\n"
+                "M190 S[bed_temperature_initial_layer_single]\n"
+            ),
+            "machine_end_gcode": "M104 S0\nM140 S0\nG91\nG1 Z10 F600\nG90\nM84\n",
+        }
+
     machine = _overlay_json_file(machine, profile.orca_machine_json_path)
     machine["type"] = "machine"
     machine["from"] = "system"
     machine["instantiation"] = "true"
-    machine["nozzle_diameter"] = nozzle_list
+    existing_nozzles = machine.get("nozzle_diameter")
+    if not isinstance(existing_nozzles, list) or not existing_nozzles:
+        machine["nozzle_diameter"] = nozzle_list
+    else:
+        machine["nozzle_diameter"] = [nozzle_str] * len(existing_nozzles)
     if str(machine.get("use_relative_e_distances", "")) == "1":
-        machine.setdefault("before_layer_change_gcode", "G92 E0")
-        machine.setdefault("layer_gcode", "G92 E0")
+        if not str(machine.get("before_layer_change_gcode", "")).strip():
+            machine["before_layer_change_gcode"] = "G92 E0"
+        if not str(machine.get("layer_gcode", "")).strip():
+            machine["layer_gcode"] = "G92 E0"
 
     init_layer_h = min(round(nozzle_diameter * 0.75, 2), max(0.12, overrides.layer_height))
     process: dict[str, Any] = {
@@ -299,6 +314,7 @@ def run_orcaslicer_cli(
     t0 = time.monotonic()
 
     source_has_3mf_cfg = extract_3mf_project_intent(source_path).has_project_settings
+    copy_from_3mf = source_has_3mf_cfg and overrides.preserve_3mf_settings
     machine_cfg, process_cfg, filament_cfgs = build_standalone_orca_configs(
         profile=profile,
         nozzle_diameter=nozzle_diameter,
@@ -307,6 +323,7 @@ def run_orcaslicer_cli(
         color_count=color_count,
         custom_filament_json_path=custom_filament_json_path,
         preserve_3mf_settings=source_has_3mf_cfg,
+        profiles_dir=settings.resolved_orcaslicer_profiles_dir,
     )
 
     with tempfile.TemporaryDirectory(prefix="orcapod_slice_") as tmp_str:
@@ -315,15 +332,31 @@ def run_orcaslicer_cli(
         datadir.mkdir(parents=True, exist_ok=True)
 
         machine_path = tmp_dir / "machine.json"
-        process_path = tmp_dir / "process.json"
         machine_path.write_text(json.dumps(machine_cfg, indent=2), encoding="utf-8")
-        process_path.write_text(json.dumps(process_cfg, indent=2), encoding="utf-8")
 
-        filament_paths: list[str] = []
-        for idx, fcfg in enumerate(filament_cfgs, start=1):
-            fp = tmp_dir / f"filament_{idx}.json"
-            fp.write_text(json.dumps(fcfg, indent=2), encoding="utf-8")
-            filament_paths.append(str(fp))
+        if copy_from_3mf:
+            settings_arg = str(machine_path)
+            has_custom_fil = bool(
+                custom_filament_json_path and Path(custom_filament_json_path).is_file()
+            )
+            if has_custom_fil:
+                filament_paths = []
+                for idx, fcfg in enumerate(filament_cfgs, start=1):
+                    fp = tmp_dir / f"filament_{idx}.json"
+                    fp.write_text(json.dumps(fcfg, indent=2), encoding="utf-8")
+                    filament_paths.append(str(fp))
+            else:
+                filament_paths = []
+        else:
+            process_path = tmp_dir / "process.json"
+            process_path.write_text(json.dumps(process_cfg, indent=2), encoding="utf-8")
+            settings_arg = f"{machine_path};{process_path}"
+
+            filament_paths = []
+            for idx, fcfg in enumerate(filament_cfgs, start=1):
+                fp = tmp_dir / f"filament_{idx}.json"
+                fp.write_text(json.dumps(fcfg, indent=2), encoding="utf-8")
+                filament_paths.append(str(fp))
 
         exported_3mf = tmp_dir / "sliced_export.gcode.3mf"
         cmd: list[str] = []
@@ -342,9 +375,13 @@ def run_orcaslicer_cli(
                 "--arrange",
                 "1",
                 "--load-settings",
-                f"{machine_path};{process_path}",
-                "--load-filaments",
-                ";".join(filament_paths),
+                settings_arg,
+            ]
+        )
+        if filament_paths:
+            cmd.extend(["--load-filaments", ";".join(filament_paths)])
+        cmd.extend(
+            [
                 "--slice",
                 "0",
                 "--export-3mf",
@@ -449,7 +486,15 @@ def execute_slice_batch(
         project_slug = safe_slug(Path(batch.project.name).stem)
         material_slug = safe_slug(batch.target_material)
         overrides = ProcessOverrides.from_json(batch.process_overrides_json)
-        req = resolve_material_requirements(db, batch.target_material, batch.filament_id)
+        intent = extract_3mf_project_intent(project_path) if overrides.preserve_3mf_settings else None
+        req = resolve_material_requirements(
+            db,
+            batch.target_material,
+            batch.filament_id,
+            min_nozzle_temp_override=intent.nozzle_temperature if intent else None,
+            min_bed_temp_override=intent.bed_temperature if intent else None,
+            min_chamber_temp_override=intent.chamber_temperature if intent else None,
+        )
 
         selected_ids: list[int] = json.loads(batch.selected_printer_ids_json or "[]")
         printers = (

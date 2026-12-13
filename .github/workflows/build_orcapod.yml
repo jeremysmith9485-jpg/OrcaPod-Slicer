@@ -118,6 +118,7 @@ jobs:
             --specpath /tmp/orcapod-engine-spec \
             --paths orcapod-farm/backend \
             --add-data "${PWD}/orcapod-farm/frontend/dist:frontend_dist" \
+            --add-data "${PWD}/orcapod-farm/backend/app/slicer/bundled_machines:bundled_machines" \
             --hidden-import uvicorn.logging \
             --hidden-import uvicorn.loops \
             --hidden-import uvicorn.loops.auto \
@@ -285,6 +286,7 @@ jobs:
             --specpath "$env:RUNNER_TEMP\orcapod-engine-spec" `
             --paths $beDir `
             --add-data "$feDist;frontend_dist" `
+            --add-data "$beDir\app\slicer\bundled_machines;bundled_machines" `
             --hidden-import uvicorn.logging `
             --hidden-import uvicorn.loops `
             --hidden-import uvicorn.loops.auto `

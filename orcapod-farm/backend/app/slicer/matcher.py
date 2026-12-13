@@ -23,6 +23,7 @@ class MaterialRequirements:
     min_nozzle_temp: int
     min_bed_temp: int
     density_g_cm3: float
+    min_chamber_temp: int = 0
 
 
 _MATERIAL_PRESETS: dict[str, dict[str, int | float | bool]] = {
@@ -39,13 +40,19 @@ _MATERIAL_PRESETS: dict[str, dict[str, int | float | bool]] = {
 
 
 def resolve_material_requirements(
-    db: Session, material: str, filament_id: int | None = None
+    db: Session,
+    material: str,
+    filament_id: int | None = None,
+    min_nozzle_temp_override: int | None = None,
+    min_bed_temp_override: int | None = None,
+    min_chamber_temp_override: int | None = None,
 ) -> MaterialRequirements:
-    """Resolve thermal and enclosure constraints from catalog filament or material presets."""
+    """Resolve thermal and enclosure constraints from catalog filament, material presets, and .3mf overrides."""
+    base: MaterialRequirements | None = None
     if filament_id is not None:
         fil = db.get(Filament, filament_id)
         if fil is not None:
-            return MaterialRequirements(
+            base = MaterialRequirements(
                 material=fil.material,
                 filament_id=fil.id,
                 filament_name=f"{fil.material} • {fil.color_name} ({fil.brand})",
@@ -57,43 +64,82 @@ def resolve_material_requirements(
                 density_g_cm3=fil.density_g_cm3,
             )
 
-    norm = material.strip()
-    upper = norm.upper()
-    matches = list(
-        db.scalars(select(Filament).where(Filament.material.ilike(norm))).all()
-    )
-    if matches:
-        return MaterialRequirements(
-            material=matches[0].material,
-            filament_id=None,
-            filament_name=None,
-            requires_enclosure=any(m.requires_enclosure for m in matches),
-            requires_heated_chamber=any(m.requires_heated_chamber for m in matches),
-            requires_hardened_nozzle=any(m.requires_hardened_nozzle for m in matches),
-            min_nozzle_temp=max(m.min_nozzle_temp for m in matches),
-            min_bed_temp=max(m.min_bed_temp for m in matches),
-            density_g_cm3=matches[0].density_g_cm3,
+    if base is None:
+        norm = material.strip()
+        upper = norm.upper()
+        matches = list(
+            db.scalars(select(Filament).where(Filament.material.ilike(norm))).all()
         )
+        if matches:
+            base = MaterialRequirements(
+                material=matches[0].material,
+                filament_id=None,
+                filament_name=None,
+                requires_enclosure=any(m.requires_enclosure for m in matches),
+                requires_heated_chamber=any(m.requires_heated_chamber for m in matches),
+                requires_hardened_nozzle=any(m.requires_hardened_nozzle for m in matches),
+                min_nozzle_temp=max(m.min_nozzle_temp for m in matches),
+                min_bed_temp=max(m.min_bed_temp for m in matches),
+                density_g_cm3=matches[0].density_g_cm3,
+            )
+        else:
+            preset = _MATERIAL_PRESETS.get(upper)
+            if preset is None:
+                for key, val in _MATERIAL_PRESETS.items():
+                    if upper.startswith(key):
+                        preset = val
+                        break
 
-    preset = _MATERIAL_PRESETS.get(upper)
-    if preset is None:
-        for key, val in _MATERIAL_PRESETS.items():
-            if upper.startswith(key):
-                preset = val
-                break
+            cfg = preset or {
+                "enclosure": False,
+                "chamber": False,
+                "hardened": False,
+                "nozzle": 215,
+                "bed": 60,
+                "density": 1.24,
+            }
+            abrasive = "-CF" in upper or "-GF" in upper or "CARBON" in upper or "GLASS" in upper
+            base = MaterialRequirements(
+                material=norm,
+                filament_id=None,
+                filament_name=None,
+                requires_enclosure=bool(cfg["enclosure"]),
+                requires_heated_chamber=bool(cfg["chamber"]),
+                requires_hardened_nozzle=bool(cfg["hardened"]) or abrasive,
+                min_nozzle_temp=int(cfg["nozzle"]),
+                min_bed_temp=int(cfg["bed"]),
+                density_g_cm3=float(cfg["density"]),
+            )
 
-    base = preset or {"enclosure": False, "chamber": False, "hardened": False, "nozzle": 215, "bed": 60, "density": 1.24}
-    abrasive = "-CF" in upper or "-GF" in upper or "CARBON" in upper or "GLASS" in upper
+    eff_nozzle = (
+        max(base.min_nozzle_temp, min_nozzle_temp_override)
+        if min_nozzle_temp_override
+        else base.min_nozzle_temp
+    )
+    eff_bed = (
+        max(base.min_bed_temp, min_bed_temp_override)
+        if min_bed_temp_override
+        else base.min_bed_temp
+    )
+    eff_chamber = (
+        min_chamber_temp_override
+        if (min_chamber_temp_override and min_chamber_temp_override > 0)
+        else base.min_chamber_temp
+    )
+    eff_heated_chamber = base.requires_heated_chamber or eff_chamber > 0
+    eff_enclosure = base.requires_enclosure or eff_chamber > 0
+
     return MaterialRequirements(
-        material=norm,
-        filament_id=None,
-        filament_name=None,
-        requires_enclosure=bool(base["enclosure"]),
-        requires_heated_chamber=bool(base["chamber"]),
-        requires_hardened_nozzle=bool(base["hardened"]) or abrasive,
-        min_nozzle_temp=int(base["nozzle"]),
-        min_bed_temp=int(base["bed"]),
-        density_g_cm3=float(base["density"]),
+        material=base.material,
+        filament_id=base.filament_id,
+        filament_name=base.filament_name,
+        requires_enclosure=eff_enclosure,
+        requires_heated_chamber=eff_heated_chamber,
+        requires_hardened_nozzle=base.requires_hardened_nozzle,
+        min_nozzle_temp=eff_nozzle,
+        min_bed_temp=eff_bed,
+        density_g_cm3=base.density_g_cm3,
+        min_chamber_temp=eff_chamber,
     )
 
 
@@ -182,6 +228,11 @@ def evaluate_printer_capability(
     if req.requires_heated_chamber and not profile.heated_chamber:
         reasons.append(f"{req.material} requires an active heated chamber")
 
+    if req.min_chamber_temp > 0 and profile.max_chamber_temp < req.min_chamber_temp:
+        reasons.append(
+            f"Max chamber temp {profile.max_chamber_temp}°C < {req.min_chamber_temp}°C"
+        )
+
     if req.requires_hardened_nozzle and not printer.hardened_nozzle:
         reasons.append(f"{req.material} requires a hardened nozzle")
 
@@ -225,9 +276,19 @@ def evaluate_fleet_capabilities(
     filament_id: int | None = None,
     color_count: int = 1,
     require_loaded_filament: bool = False,
+    min_nozzle_temp_override: int | None = None,
+    min_bed_temp_override: int | None = None,
+    min_chamber_temp_override: int | None = None,
 ) -> FleetCapabilityPreview:
     """Evaluate all registered printers against a project and return deduplicated group counts."""
-    req = resolve_material_requirements(db, material, filament_id=filament_id)
+    req = resolve_material_requirements(
+        db,
+        material,
+        filament_id=filament_id,
+        min_nozzle_temp_override=min_nozzle_temp_override,
+        min_bed_temp_override=min_bed_temp_override,
+        min_chamber_temp_override=min_chamber_temp_override,
+    )
     printers = list(
         db.scalars(
             select(Printer)

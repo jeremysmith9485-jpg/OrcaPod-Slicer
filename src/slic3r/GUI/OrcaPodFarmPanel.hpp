@@ -8,6 +8,7 @@
 #include <string>
 
 class wxButton;
+class wxCheckBox;
 class wxStaticText;
 class wxWebView;
 class wxWebViewEvent;
@@ -35,6 +36,7 @@ private:
     void load_farm_url_if_ready();
 
     wxStaticText* m_status_text{ nullptr };
+    wxCheckBox*   m_auto_slice_chk{ nullptr };
     wxButton*     m_slice_stage_btn{ nullptr };
     wxButton*     m_reload_btn{ nullptr };
     wxButton*     m_browser_btn{ nullptr };

@@ -55,6 +55,7 @@ class Settings(BaseSettings):
     database_url: str | None = None
     frontend_dist_dir: Path | None = None
     orcaslicer_bin: str | None = None
+    orcaslicer_profiles_dir: Path | None = None
     slicer_max_workers: int = Field(default=2, ge=1, le=16)
     slicer_timeout_seconds: int = Field(default=180, ge=10, le=1800)
     enable_telemetry_poller: bool = True
@@ -105,6 +106,41 @@ class Settings(BaseSettings):
     @property
     def resolved_orcaslicer_bin(self) -> str | None:
         return detect_orcaslicer_bin(self.orcaslicer_bin)
+
+    @property
+    def resolved_orcaslicer_profiles_dir(self) -> Path | None:
+        """Locate bundled OrcaSlicer vendor profiles directory if available."""
+        candidates: list[Path] = []
+        if self.orcaslicer_profiles_dir is not None:
+            candidates.append(self.orcaslicer_profiles_dir)
+
+        orcaslicer_bin = self.resolved_orcaslicer_bin
+        if orcaslicer_bin:
+            bin_path = Path(orcaslicer_bin)
+            candidates.extend(
+                [
+                    bin_path.parent / "resources" / "profiles",
+                    bin_path.parent.parent / "resources" / "profiles",
+                    bin_path.parent / "profiles",
+                ]
+            )
+
+        candidates.extend(
+            [
+                REPO_ROOT / "orcapod-slicer-fork" / "resources" / "profiles",
+                Path("C:/Program Files/OrcaSlicer/resources/profiles"),
+                Path("/usr/share/OrcaSlicer/resources/profiles"),
+                Path("/opt/orcaslicer/resources/profiles"),
+            ]
+        )
+
+        for candidate in candidates:
+            if candidate.is_dir() and any(
+                (candidate / vendor / "machine").is_dir()
+                for vendor in ("BBL", "Qidi", "Elegoo")
+            ):
+                return candidate
+        return None
 
     @property
     def resolved_frontend_dist_dir(self) -> Path | None:

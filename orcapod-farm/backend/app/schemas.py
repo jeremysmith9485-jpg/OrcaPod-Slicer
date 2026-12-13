@@ -336,6 +336,11 @@ class Extracted3mfIntentRead(BaseModel):
     color_count: int | None = None
     filament_colors: list[str] = []
     source_printer_model: str | None = None
+    nozzle_temperature: int | None = None
+    bed_temperature: int | None = None
+    chamber_temperature: int | None = None
+    filament_profile_name: str | None = None
+    process_profile_name: str | None = None
     config_keys_found: int = 0
 
 
@@ -369,6 +374,7 @@ class ProcessOverridesSchema(BaseModel):
     infill_pattern: str = Field(default="gyroid", min_length=1, max_length=40)
     supports_enabled: bool = False
     brim_enabled: bool = False
+    preserve_3mf_settings: bool = False
 
 
 class MaterialRequirementsRead(BaseModel):
@@ -380,6 +386,7 @@ class MaterialRequirementsRead(BaseModel):
     requires_hardened_nozzle: bool
     min_nozzle_temp: int
     min_bed_temp: int
+    min_chamber_temp: int = 0
 
 
 class CapabilityPreviewRequest(BaseModel):

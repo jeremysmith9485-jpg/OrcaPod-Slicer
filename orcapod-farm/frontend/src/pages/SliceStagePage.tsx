@@ -153,6 +153,9 @@ export function SliceStagePage() {
         if (intent.nozzle_diameter) parts.push(`${intent.nozzle_diameter}mm nozzle`);
         if (intent.layer_height) parts.push(`${intent.layer_height}mm layers`);
         if (intent.infill_percent !== null) parts.push(`${intent.infill_percent}% infill`);
+        if (intent.nozzle_temperature) parts.push(`${intent.nozzle_temperature}°C nozzle`);
+        if (intent.bed_temperature) parts.push(`${intent.bed_temperature}°C bed`);
+        if (intent.chamber_temperature) parts.push(`${intent.chamber_temperature}°C chamber`);
         setIntentBanner(
           `Auto-applied .3mf OrcaSlicer settings${parts.length ? `: ${parts.join(" • ")}` : ""}`
         );
@@ -246,7 +249,7 @@ export function SliceStagePage() {
         <div>
           <h2 className="text-2xl font-bold tracking-tight text-white">Slice &amp; Stage</h2>
           <p className="text-sm text-slate-400 mt-0.5">
-            Slice a model once across every capable printer and stage files locally without auto-starting.
+            Slicing in the normal <strong>Prepare</strong> tab automatically copies every active setting and stages files across all matching farm printers.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -680,10 +683,15 @@ export function SliceStagePage() {
             >
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
                 <div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <h4 className="font-semibold text-white">
                       Batch #{batch.id} — {batch.project_name}
                     </h4>
+                    {batch.overrides.preserve_3mf_settings && (
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+                        Verbatim Slicer Settings
+                      </span>
+                    )}
                     <span
                       className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${
                         batch.status === "completed"

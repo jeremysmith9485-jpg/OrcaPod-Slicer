@@ -14,6 +14,7 @@ struct BridgeConfig {
     int embedded_port = 18420;
     std::string remote_url = "http://localhost:8080";
     bool auto_slice = true;
+    bool auto_farm_on_slice = true;
     bool require_loaded_filament = false;
 };
 

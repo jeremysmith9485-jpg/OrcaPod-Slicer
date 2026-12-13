@@ -456,7 +456,7 @@ public:
     // Propagate changed configuration from the Tab to the Plater and save changes to the AppConfig
     void        on_config_changed(DynamicPrintConfig* cfg) const ;
     void        set_print_button_to_default(PrintSelectType select_type);
-    void        send_current_plate_to_orcapod_farm(bool auto_slice = true);
+    void        send_current_plate_to_orcapod_farm(bool auto_slice = true, bool switch_to_farm_tab = true);
     // Orca: the print/export actions the current printer offers, in the order the dropdown lists them.
     // The dropdown is built from this, and a remembered action is only restored if it appears here.
     std::vector<PrintSelectType> available_print_actions() const;

@@ -234,6 +234,11 @@ async def upload_project(
             color_count=intent.color_count,
             filament_colors=intent.filament_colors,
             source_printer_model=intent.source_printer_model,
+            nozzle_temperature=intent.nozzle_temperature,
+            bed_temperature=intent.bed_temperature,
+            chamber_temperature=intent.chamber_temperature,
+            filament_profile_name=intent.filament_profile_name,
+            process_profile_name=intent.process_profile_name,
             config_keys_found=intent.config_keys_found,
         )
         return payload
@@ -303,6 +308,7 @@ def preview_capabilities(
             requires_hardened_nozzle=req.requires_hardened_nozzle,
             min_nozzle_temp=req.min_nozzle_temp,
             min_bed_temp=req.min_bed_temp,
+            min_chamber_temp=req.min_chamber_temp,
         ),
         matched_count=preview.matched_count,
         skipped_count=preview.skipped_count,

@@ -180,6 +180,11 @@ export interface Extracted3mfIntent {
   color_count: number | null;
   filament_colors: string[];
   source_printer_model: string | null;
+  nozzle_temperature?: number | null;
+  bed_temperature?: number | null;
+  chamber_temperature?: number | null;
+  filament_profile_name?: string | null;
+  process_profile_name?: string | null;
   config_keys_found: number;
 }
 
@@ -211,6 +216,7 @@ export interface ProcessOverrides {
   infill_pattern: string;
   supports_enabled: boolean;
   brim_enabled: boolean;
+  preserve_3mf_settings?: boolean;
 }
 
 export interface MaterialRequirements {
@@ -222,6 +228,7 @@ export interface MaterialRequirements {
   requires_hardened_nozzle: boolean;
   min_nozzle_temp: number;
   min_bed_temp: number;
+  min_chamber_temp?: number;
 }
 
 export interface PrinterCapabilityItem {

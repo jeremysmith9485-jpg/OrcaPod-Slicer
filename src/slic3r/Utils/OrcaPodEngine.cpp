@@ -119,6 +119,8 @@ BridgeConfig Engine::config() const
                     loaded.remote_url = doc["remote_url"].get<std::string>();
                 if (doc.contains("auto_slice") && doc["auto_slice"].is_boolean())
                     loaded.auto_slice = doc["auto_slice"].get<bool>();
+                if (doc.contains("auto_farm_on_slice") && doc["auto_farm_on_slice"].is_boolean())
+                    loaded.auto_farm_on_slice = doc["auto_farm_on_slice"].get<bool>();
                 if (doc.contains("require_loaded_filament") && doc["require_loaded_filament"].is_boolean())
                     loaded.require_loaded_filament = doc["require_loaded_filament"].get<bool>();
             } catch (const std::exception& e) {
@@ -163,6 +165,7 @@ void Engine::save_config(const BridgeConfig& cfg)
             {"embedded_port", clean.embedded_port},
             {"remote_url", clean.remote_url},
             {"auto_slice", clean.auto_slice},
+            {"auto_farm_on_slice", clean.auto_farm_on_slice},
             {"require_loaded_filament", clean.require_loaded_filament},
         };
         std::ofstream out(path.string(), std::ios::binary | std::ios::trunc);
@@ -364,6 +367,7 @@ bool Engine::ensure_running_blocking(int timeout_ms)
 
             const std::string slicer_bin = find_slicer_binary();
             const std::string data_dir_str = data_dir.string();
+            const std::string profiles_dir_str = (fs::path(Slic3r::resources_dir()) / "profiles").string();
 
             BOOST_LOG_TRIVIAL(info)
                 << "OrcaPod: starting embedded engine " << server_bin.string()
@@ -374,6 +378,9 @@ bool Engine::ensure_running_blocking(int timeout_ms)
             SetEnvironmentVariableW(L"ORCAPOD_DATA_DIR", utf8_to_wide(data_dir_str).c_str());
             if (!slicer_bin.empty()) {
                 SetEnvironmentVariableW(L"ORCAPOD_ORCASLICER_BIN", utf8_to_wide(slicer_bin).c_str());
+            }
+            if (!profiles_dir_str.empty() && fs::is_directory(profiles_dir_str)) {
+                SetEnvironmentVariableW(L"ORCAPOD_PROFILES_DIR", utf8_to_wide(profiles_dir_str).c_str());
             }
 
             if (m_job_handle == nullptr) {
@@ -427,6 +434,9 @@ bool Engine::ensure_running_blocking(int timeout_ms)
                 setenv("ORCAPOD_DATA_DIR", data_dir_str.c_str(), 1);
                 if (!slicer_bin.empty()) {
                     setenv("ORCAPOD_ORCASLICER_BIN", slicer_bin.c_str(), 1);
+                }
+                if (!profiles_dir_str.empty() && fs::is_directory(profiles_dir_str)) {
+                    setenv("ORCAPOD_PROFILES_DIR", profiles_dir_str.c_str(), 1);
                 }
                 int fd = open(log_str.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
                 if (fd >= 0) {
@@ -509,6 +519,7 @@ void Engine::ingest_plate_async(
             .timeout_max(180)
             .form_add("name", project_name)
             .form_add("auto_slice", auto_slice ? "true" : "false")
+            .form_add("preserve_all_settings", "true")
             .form_add("require_loaded_filament", cfg.require_loaded_filament ? "true" : "false")
             .form_add_file("file", threemf_path, filename)
             .on_complete([&result](std::string body, unsigned status) {

@@ -46,6 +46,11 @@ def _intent_to_schema(intent: object) -> Extracted3mfIntentRead:
         color_count=getattr(intent, "color_count", None),
         filament_colors=list(getattr(intent, "filament_colors", [])),
         source_printer_model=getattr(intent, "source_printer_model", None),
+        nozzle_temperature=getattr(intent, "nozzle_temperature", None),
+        bed_temperature=getattr(intent, "bed_temperature", None),
+        chamber_temperature=getattr(intent, "chamber_temperature", None),
+        filament_profile_name=getattr(intent, "filament_profile_name", None),
+        process_profile_name=getattr(intent, "process_profile_name", None),
         config_keys_found=getattr(intent, "config_keys_found", 0),
     )
 
@@ -100,6 +105,7 @@ async def ingest_from_orcaslicer(
     infill_pattern: str | None = Form(default=None),
     supports_enabled: bool | None = Form(default=None),
     brim_enabled: bool | None = Form(default=None),
+    preserve_all_settings: bool | None = Form(default=None),
     require_loaded_filament: bool = Form(default=False),
     auto_slice: bool = Form(default=True),
     wait: bool = Form(default=False),
@@ -140,6 +146,22 @@ async def ingest_from_orcaslicer(
     applied_nozzle = nozzle_diameter or intent.nozzle_diameter or 0.4
     applied_colors = color_count or intent.color_count or 1
 
+    has_manual_override = any(
+        v is not None
+        for v in (
+            material,
+            layer_height,
+            wall_loops,
+            infill_percent,
+            infill_pattern,
+            supports_enabled,
+            brim_enabled,
+        )
+    )
+    use_verbatim_3mf = intent.has_project_settings and (
+        preserve_all_settings if preserve_all_settings is not None else not has_manual_override
+    )
+
     applied_overrides = ProcessOverridesSchema(
         layer_height=layer_height if layer_height is not None else (intent.layer_height or 0.20),
         wall_loops=wall_loops if wall_loops is not None else (intent.wall_loops or 3),
@@ -147,6 +169,7 @@ async def ingest_from_orcaslicer(
         infill_pattern=infill_pattern or intent.infill_pattern or "gyroid",
         supports_enabled=supports_enabled if supports_enabled is not None else (bool(intent.supports_enabled) if intent.supports_enabled is not None else False),
         brim_enabled=brim_enabled if brim_enabled is not None else (bool(intent.brim_enabled) if intent.brim_enabled is not None else False),
+        preserve_3mf_settings=use_verbatim_3mf,
     )
 
     preview = evaluate_fleet_capabilities(
@@ -156,6 +179,9 @@ async def ingest_from_orcaslicer(
         nozzle_diameter=applied_nozzle,
         color_count=applied_colors,
         require_loaded_filament=require_loaded_filament,
+        min_nozzle_temp_override=intent.nozzle_temperature if use_verbatim_3mf else None,
+        min_bed_temp_override=intent.bed_temperature if use_verbatim_3mf else None,
+        min_chamber_temp_override=intent.chamber_temperature if use_verbatim_3mf else None,
     )
     capable_printers = [item.printer for item in preview.results if item.capable]
     capable_names = [p.name for p in capable_printers]
