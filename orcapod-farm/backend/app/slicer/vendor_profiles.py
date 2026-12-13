@@ -100,6 +100,8 @@ def flatten_machine_profile(vendor_dir: Path, leaf_path: Path) -> dict[str, Any]
 
     merged.pop("inherits", None)
     merged.pop("include", None)
+    merged.pop("default_print_profile", None)
+    merged.pop("default_filament_profile", None)
     merged["type"] = "machine"
     merged["from"] = "system"
     merged["instantiation"] = "true"
@@ -190,6 +192,9 @@ def load_bundled_machine_profile(
 
     if merged is None:
         return None
+
+    merged.pop("default_print_profile", None)
+    merged.pop("default_filament_profile", None)
 
     existing_nozzles = merged.get("nozzle_diameter")
     extruder_count = len(existing_nozzles) if isinstance(existing_nozzles, list) and existing_nozzles else 1

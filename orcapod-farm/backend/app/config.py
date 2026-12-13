@@ -56,8 +56,8 @@ class Settings(BaseSettings):
     frontend_dist_dir: Path | None = None
     orcaslicer_bin: str | None = None
     orcaslicer_profiles_dir: Path | None = None
-    slicer_max_workers: int = Field(default=2, ge=1, le=16)
-    slicer_timeout_seconds: int = Field(default=180, ge=10, le=1800)
+    slicer_max_workers: int = Field(default=1, ge=1, le=16)
+    slicer_timeout_seconds: int = Field(default=300, ge=10, le=1800)
     enable_telemetry_poller: bool = True
     telemetry_poll_seconds: float = Field(default=5.0, ge=1.0, le=120.0)
     adapter_connect_timeout: float = Field(default=3.0, ge=0.5, le=30.0)

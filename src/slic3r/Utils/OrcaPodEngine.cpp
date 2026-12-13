@@ -394,7 +394,7 @@ bool Engine::ensure_running_blocking(int timeout_ms)
             }
 
             std::wstring exe_w = utf8_to_wide(server_bin.string());
-            std::wstring work_w = utf8_to_wide(server_bin.parent_path().string());
+            std::wstring work_w = utf8_to_wide(data_dir_str);
             std::wstring cmd_w = L"\"" + exe_w + L"\" --no-browser --host 127.0.0.1 --port "
                 + std::to_wstring(cfg.embedded_port);
 
@@ -438,6 +438,7 @@ bool Engine::ensure_running_blocking(int timeout_ms)
                 if (!profiles_dir_str.empty() && fs::is_directory(profiles_dir_str)) {
                     setenv("ORCAPOD_PROFILES_DIR", profiles_dir_str.c_str(), 1);
                 }
+                if (chdir(data_dir_str.c_str()) != 0) {}
                 int fd = open(log_str.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
                 if (fd >= 0) {
                     dup2(fd, STDOUT_FILENO);

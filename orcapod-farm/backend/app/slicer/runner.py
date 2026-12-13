@@ -190,6 +190,8 @@ def build_standalone_orca_configs(
         }
 
     machine = _overlay_json_file(machine, profile.orca_machine_json_path)
+    machine.pop("default_print_profile", None)
+    machine.pop("default_filament_profile", None)
     machine["type"] = "machine"
     machine["from"] = "system"
     machine["instantiation"] = "true"
@@ -291,6 +293,28 @@ def _parse_slice_info_xml(xml_bytes: bytes) -> tuple[int | None, float | None]:
     return est_seconds, round(total_grams, 2) if found_weight else None
 
 
+def _clean_slicer_env() -> dict[str, str]:
+    """Return a clean environment for child orca-slicer processes free of PyInstaller library paths."""
+    env = os.environ.copy()
+    for var in ("PYTHONHOME", "PYTHONPATH", "_MEIPASS2"):
+        env.pop(var, None)
+
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        meipass_norm = os.path.normcase(os.path.normpath(str(meipass)))
+        for path_var in ("PATH", "LD_LIBRARY_PATH"):
+            raw = env.get(path_var)
+            if not raw:
+                continue
+            kept = [
+                entry
+                for entry in raw.split(os.pathsep)
+                if entry and os.path.normcase(os.path.normpath(entry)) != meipass_norm
+            ]
+            env[path_var] = os.pathsep.join(kept)
+    return env
+
+
 def run_orcaslicer_cli(
     source_path: Path,
     profile: PrinterProfile,
@@ -390,12 +414,19 @@ def run_orcaslicer_cli(
             ]
         )
 
-        proc = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=settings.slicer_timeout_seconds,
-        )
+        work_dir = tmp_dir / "work"
+        work_dir.mkdir(parents=True, exist_ok=True)
+        run_kwargs: dict[str, Any] = {
+            "cwd": str(work_dir),
+            "env": _clean_slicer_env(),
+            "capture_output": True,
+            "text": True,
+            "timeout": settings.slicer_timeout_seconds,
+        }
+        if sys.platform == "win32":
+            run_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+        proc = subprocess.run(cmd, **run_kwargs)
         if proc.returncode != 0 or not exported_3mf.exists():
             stderr_tail = (proc.stderr or proc.stdout or "").strip()[-600:]
             raise RuntimeError(
@@ -463,6 +494,115 @@ def _load_batch_with_relations(db: Session, batch_id: int) -> SliceBatch | None:
     )
 
 
+def _persist_artifact_outcome(
+    session_factory: sessionmaker[Session],
+    artifact_id: int,
+    outcome: SliceExecutionResult | Exception,
+    matching_printer_ids: list[int],
+    settings: Settings,
+    app_state: Any,
+) -> bool:
+    """Persist one artifact's result and stage PrinterFiles immediately upon completion."""
+    from app.adapters.registry import get_printer_adapter
+
+    with session_factory() as db:
+        artifact = (
+            db.scalars(
+                select(SlicedArtifact)
+                .options(joinedload(SlicedArtifact.printer_profile))
+                .where(SlicedArtifact.id == artifact_id)
+            )
+            .unique()
+            .one_or_none()
+        )
+        if artifact is None:
+            return False
+
+        if isinstance(outcome, SliceExecutionResult):
+            artifact.status = "ready"
+            artifact.vault_path = str(outcome.vault_path)
+            artifact.thumbnail_path = str(outcome.thumbnail_path) if outcome.thumbnail_path else None
+            artifact.estimated_seconds = outcome.estimated_seconds
+            artifact.filament_grams = outcome.filament_grams
+            artifact.file_size_bytes = outcome.file_size_bytes
+            artifact.slice_duration_ms = outcome.slice_duration_ms
+            artifact.error_message = None
+
+            printers = (
+                list(
+                    db.scalars(
+                        select(Printer)
+                        .options(joinedload(Printer.profile))
+                        .where(Printer.id.in_(matching_printer_ids))
+                    )
+                    .unique()
+                    .all()
+                )
+                if matching_printer_ids
+                else []
+            )
+            for printer in printers:
+                adapter = get_printer_adapter(printer, settings, app_state)
+                if printer.adapter_type == "manual_sd":
+                    entry = adapter.upload_file(outcome.vault_path, artifact.artifact_filename)
+                    db.add(
+                        PrinterFile(
+                            printer_id=printer.id,
+                            artifact_id=artifact.id,
+                            remote_path=entry.remote_path,
+                            file_size_bytes=entry.size_bytes or outcome.file_size_bytes,
+                            upload_status="exported_sd",
+                            verified_on_printer=True,
+                        )
+                    )
+                else:
+                    remote_name = f"orcapod/{artifact.artifact_filename}"
+                    upload_status = "staged_vault"
+                    verified = False
+                    stored_remote = remote_name
+
+                    if (
+                        adapter.live_supported
+                        and settings.auto_upload_on_slice
+                        and printer.host_ip
+                    ):
+                        try:
+                            entry = adapter.upload_file(outcome.vault_path, remote_name)
+                            stored_remote = entry.remote_path
+                            upload_status = "uploaded"
+                            verified = True
+                        except Exception:  # noqa: BLE001
+                            # Offline/unreachable printers fall back cleanly to vault staging
+                            upload_status = "staged_vault"
+                            verified = False
+
+                    db.add(
+                        PrinterFile(
+                            printer_id=printer.id,
+                            artifact_id=artifact.id,
+                            remote_path=stored_remote,
+                            file_size_bytes=outcome.file_size_bytes,
+                            upload_status=upload_status,
+                            verified_on_printer=verified,
+                        )
+                    )
+            db.commit()
+            return True
+
+        artifact.status = "failed"
+        artifact.error_message = str(outcome) if outcome else "Unknown slicing error"
+        db.commit()
+        return False
+
+
+def _mark_artifact_slicing(session_factory: sessionmaker[Session], artifact_id: int) -> None:
+    with session_factory() as db:
+        artifact = db.get(SlicedArtifact, artifact_id)
+        if artifact is not None and artifact.status == "queued":
+            artifact.status = "slicing"
+            db.commit()
+
+
 def execute_slice_batch(
     batch_id: int,
     session_factory: sessionmaker[Session],
@@ -470,9 +610,7 @@ def execute_slice_batch(
     cli_runner: CliRunnerFn | None = None,
     app_state: Any = None,
 ) -> None:
-    """Execute all deduplicated slice targets for a batch and stage files to matched printers."""
-    from app.adapters.registry import get_printer_adapter
-
+    """Execute all deduplicated slice targets for a batch sequentially (or pooled) and stage files."""
     runner = cli_runner or run_orcaslicer_cli
 
     with session_factory() as db:
@@ -483,9 +621,8 @@ def execute_slice_batch(
         db.commit()
 
         project_path = Path(batch.project.source_path)
-        project_slug = safe_slug(Path(batch.project.name).stem)
-        material_slug = safe_slug(batch.target_material)
         overrides = ProcessOverrides.from_json(batch.process_overrides_json)
+        color_count = batch.color_count
         intent = extract_3mf_project_intent(project_path) if overrides.preserve_3mf_settings else None
         req = resolve_material_requirements(
             db,
@@ -521,18 +658,17 @@ def execute_slice_batch(
             ).all()
             custom_fil_paths = {m.printer_profile_id: m.orca_filament_json_path for m in mappings}
 
-        # Group selected printers by deduplicated artifact ID
+        # Group selected printers by deduplicated artifact ID (leave initial status queued for live progress)
         artifact_jobs: list[tuple[int, PrinterProfile, float, str, str | None]] = []
-        printers_by_artifact_id: dict[int, list[Printer]] = {}
-        for artifact in batch.artifacts:
-            matching_printers = [
-                p
+        printer_ids_by_artifact_id: dict[int, list[int]] = {}
+        for artifact in sorted(batch.artifacts, key=lambda a: a.id):
+            matching_ids = [
+                p.id
                 for p in printers
                 if p.profile_id == artifact.printer_profile_id
                 and abs(p.nozzle_diameter - artifact.nozzle_diameter) <= 0.01
             ]
-            printers_by_artifact_id[artifact.id] = matching_printers
-            artifact.status = "slicing"
+            printer_ids_by_artifact_id[artifact.id] = matching_ids
             artifact_jobs.append(
                 (
                     artifact.id,
@@ -547,104 +683,85 @@ def execute_slice_batch(
     batch_vault_dir = settings.vault_dir / f"batch_{batch_id}"
     batch_vault_dir.mkdir(parents=True, exist_ok=True)
 
-    # Slice deduplicated profile targets in parallel
-    outcomes: dict[int, SliceExecutionResult | Exception] = {}
-    max_workers = max(1, min(settings.slicer_max_workers, len(artifact_jobs) or 1))
-    with ThreadPoolExecutor(max_workers=max_workers) as pool:
-        future_map = {
-            pool.submit(
-                runner,
-                project_path,
-                profile,
-                nozzle,
-                req,
-                overrides,
-                batch.color_count,
-                batch_vault_dir,
-                filename,
-                settings,
-                custom_fil_path,
-            ): artifact_id
-            for (artifact_id, profile, nozzle, filename, custom_fil_path) in artifact_jobs
-        }
-        for future in as_completed(future_map):
-            art_id = future_map[future]
-            try:
-                outcomes[art_id] = future.result()
-            except Exception as exc:  # noqa: BLE001
-                outcomes[art_id] = exc
+    ready_count = 0
+    failed_count = 0
 
-    # Persist slice results and stage PrinterFile rows
+    def _run_one(
+        artifact_id: int,
+        profile: PrinterProfile,
+        nozzle: float,
+        filename: str,
+        custom_fil_path: str | None,
+    ) -> SliceExecutionResult:
+        _mark_artifact_slicing(session_factory, artifact_id)
+        return runner(
+            project_path,
+            profile,
+            nozzle,
+            req,
+            overrides,
+            color_count,
+            batch_vault_dir,
+            filename,
+            settings,
+            custom_fil_path,
+        )
+
+    max_workers = max(1, min(settings.slicer_max_workers, len(artifact_jobs) or 1))
+    if max_workers == 1:
+        for artifact_id, profile, nozzle, filename, custom_fil_path in artifact_jobs:
+            try:
+                outcome: SliceExecutionResult | Exception = _run_one(
+                    artifact_id, profile, nozzle, filename, custom_fil_path
+                )
+            except Exception as exc:  # noqa: BLE001
+                outcome = exc
+            if _persist_artifact_outcome(
+                session_factory,
+                artifact_id,
+                outcome,
+                printer_ids_by_artifact_id.get(artifact_id, []),
+                settings,
+                app_state,
+            ):
+                ready_count += 1
+            else:
+                failed_count += 1
+    else:
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            future_map = {
+                pool.submit(
+                    _run_one,
+                    artifact_id,
+                    profile,
+                    nozzle,
+                    filename,
+                    custom_fil_path,
+                ): artifact_id
+                for (artifact_id, profile, nozzle, filename, custom_fil_path) in artifact_jobs
+            }
+            for future in as_completed(future_map):
+                art_id = future_map[future]
+                try:
+                    outcome = future.result()
+                except Exception as exc:  # noqa: BLE001
+                    outcome = exc
+                if _persist_artifact_outcome(
+                    session_factory,
+                    art_id,
+                    outcome,
+                    printer_ids_by_artifact_id.get(art_id, []),
+                    settings,
+                    app_state,
+                ):
+                    ready_count += 1
+                else:
+                    failed_count += 1
+
     with session_factory() as db:
         batch = _load_batch_with_relations(db, batch_id)
         if batch is None:
             return
-
-        ready_count = 0
-        failed_count = 0
-
-        for artifact in batch.artifacts:
-            outcome = outcomes.get(artifact.id)
-            if isinstance(outcome, SliceExecutionResult):
-                artifact.status = "ready"
-                artifact.vault_path = str(outcome.vault_path)
-                artifact.thumbnail_path = str(outcome.thumbnail_path) if outcome.thumbnail_path else None
-                artifact.estimated_seconds = outcome.estimated_seconds
-                artifact.filament_grams = outcome.filament_grams
-                artifact.file_size_bytes = outcome.file_size_bytes
-                artifact.slice_duration_ms = outcome.slice_duration_ms
-                artifact.error_message = None
-                ready_count += 1
-
-                for printer in printers_by_artifact_id.get(artifact.id, []):
-                    adapter = get_printer_adapter(printer, settings, app_state)
-                    if printer.adapter_type == "manual_sd":
-                        entry = adapter.upload_file(outcome.vault_path, artifact.artifact_filename)
-                        db.add(
-                            PrinterFile(
-                                printer_id=printer.id,
-                                artifact_id=artifact.id,
-                                remote_path=entry.remote_path,
-                                file_size_bytes=entry.size_bytes or outcome.file_size_bytes,
-                                upload_status="exported_sd",
-                                verified_on_printer=True,
-                            )
-                        )
-                    else:
-                        remote_name = f"orcapod/{artifact.artifact_filename}"
-                        upload_status = "staged_vault"
-                        verified = False
-                        stored_remote = remote_name
-
-                        if (
-                            adapter.live_supported
-                            and settings.auto_upload_on_slice
-                            and printer.host_ip
-                        ):
-                            try:
-                                entry = adapter.upload_file(outcome.vault_path, remote_name)
-                                stored_remote = entry.remote_path
-                                upload_status = "uploaded"
-                                verified = True
-                            except Exception:  # noqa: BLE001
-                                # Offline/unreachable printers fall back cleanly to vault staging
-                                upload_status = "staged_vault"
-                                verified = False
-
-                        db.add(
-                            PrinterFile(
-                                printer_id=printer.id,
-                                artifact_id=artifact.id,
-                                remote_path=stored_remote,
-                                file_size_bytes=outcome.file_size_bytes,
-                                upload_status=upload_status,
-                                verified_on_printer=verified,
-                            )
-                        )
-            else:
-                failed_count += 1
-                artifact.status = "failed"
-                artifact.error_message = str(outcome) if outcome else "Unknown slicing error"
 
         if failed_count == 0 and ready_count > 0:
             batch.status = "completed"
