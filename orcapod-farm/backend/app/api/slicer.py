@@ -51,7 +51,7 @@ from app.slicer.project_3mf import (
     extract_raw_settings_from_file,
     format_setting_value,
 )
-from app.slicer.runner import execute_slice_batch, safe_slug
+from app.slicer.runner import execute_slice_batch, format_sliced_filename
 
 router = APIRouter(tags=["slicer"])
 
@@ -470,12 +470,15 @@ def create_slice_batch(
         if key not in seen_targets:
             seen_targets[key] = p.profile
 
-    project_slug = safe_slug(Path(project.name).stem)
-    mat_slug = safe_slug(payload.material)
-
+    object_stem = Path(project.name).stem
     for (_profile_id, nozzle), profile in seen_targets.items():
         ext = profile.output_format
-        filename = f"{project_slug}_{mat_slug}_{profile.slug}_{nozzle:g}mm{ext}"
+        filename = format_sliced_filename(
+            object_name=object_stem,
+            printer_model=profile.name,
+            material=payload.material,
+            output_format=ext,
+        )
         db.add(
             SlicedArtifact(
                 batch_id=batch.id,

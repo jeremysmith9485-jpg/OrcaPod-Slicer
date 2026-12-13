@@ -13,6 +13,8 @@ struct BridgeConfig {
     bool use_remote = false;
     int embedded_port = 18420;
     std::string remote_url = "http://localhost:8080";
+    std::string sliced_output_dir;
+    int slicer_workers = 1;
     bool auto_slice = true;
     bool auto_farm_on_slice = true;
     bool require_loaded_filament = false;
@@ -38,6 +40,7 @@ public:
     void save_config(const BridgeConfig& cfg);
 
     std::string active_base_url() const;
+    std::string active_sliced_output_dir() const;
     bool is_ready() const;
     std::string last_error() const;
 
@@ -58,6 +61,7 @@ private:
 
     boost::filesystem::path config_file_path() const;
     boost::filesystem::path engine_data_dir() const;
+    boost::filesystem::path default_sliced_output_dir() const;
     boost::filesystem::path find_server_binary() const;
     std::string find_slicer_binary() const;
     bool is_child_alive_locked() const;

@@ -27,6 +27,7 @@ def health_check(request: Request, db: Session = Depends(get_db)) -> HealthRespo
         version=__version__,
         orcaslicer_detected=orcaslicer_bin is not None,
         orcaslicer_bin=orcaslicer_bin,
+        sliced_output_dir=str(settings.resolved_sliced_output_dir),
         profiles_count=db.scalar(select(func.count(PrinterProfile.id))) or 0,
         printers_count=db.scalar(select(func.count(Printer.id))) or 0,
         filaments_count=db.scalar(select(func.count(Filament.id))) or 0,

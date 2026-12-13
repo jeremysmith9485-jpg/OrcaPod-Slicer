@@ -103,6 +103,45 @@ def safe_slug(value: str) -> str:
     return cleaned.strip("._-") or "item"
 
 
+def safe_display_name(value: str) -> str:
+    """Sanitize display text for human-readable folder and file names while keeping spaces."""
+    cleaned = value.strip()
+    cleaned = re.sub(r"^orcapod_stage_(?:\d+_)?", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" .")
+    return cleaned or "item"
+
+
+def format_weight_token(filament_grams: float | None) -> str | None:
+    """Format predicted filament usage as a compact weight token (e.g. '42.3g' or '18g')."""
+    if filament_grams is None or filament_grams <= 0:
+        return None
+    rounded = round(filament_grams, 1)
+    if rounded <= 0:
+        return None
+    return f"{rounded:g}g"
+
+
+def format_sliced_filename(
+    object_name: str,
+    printer_model: str,
+    material: str,
+    output_format: str,
+    filament_grams: float | None = None,
+) -> str:
+    """Format a sliced artifact filename as '(object name) (printer model) (material) (weight)<ext>'."""
+    parts = [
+        safe_display_name(object_name),
+        safe_display_name(printer_model),
+        safe_display_name(material),
+    ]
+    weight_token = format_weight_token(filament_grams)
+    if weight_token:
+        parts.append(weight_token)
+    ext = output_format if output_format.startswith(".") else f".{output_format}"
+    return " ".join(parts) + ext
+
+
 def _gcode_flavor_for_profile(profile: PrinterProfile) -> str:
     if profile.default_adapter_type == "moonraker":
         return "klipper"
@@ -509,7 +548,10 @@ def _persist_artifact_outcome(
         artifact = (
             db.scalars(
                 select(SlicedArtifact)
-                .options(joinedload(SlicedArtifact.printer_profile))
+                .options(
+                    joinedload(SlicedArtifact.printer_profile),
+                    joinedload(SlicedArtifact.batch).joinedload(SliceBatch.project),
+                )
                 .where(SlicedArtifact.id == artifact_id)
             )
             .unique()
@@ -519,12 +561,40 @@ def _persist_artifact_outcome(
             return False
 
         if isinstance(outcome, SliceExecutionResult):
+            object_name = Path(artifact.batch.project.name).stem
+            final_filename = format_sliced_filename(
+                object_name=object_name,
+                printer_model=artifact.printer_profile.name,
+                material=artifact.batch.target_material,
+                output_format=artifact.output_format,
+                filament_grams=outcome.filament_grams,
+            )
+
+            final_vault_path = outcome.vault_path
+            if final_vault_path.name != final_filename and final_vault_path.exists():
+                renamed_path = final_vault_path.with_name(final_filename)
+                if renamed_path != final_vault_path:
+                    shutil.move(str(final_vault_path), str(renamed_path))
+                    final_vault_path = renamed_path
+
+            # Copy into organized per-printer-model library folder
+            model_folder = settings.resolved_sliced_output_dir / safe_display_name(
+                artifact.printer_profile.name
+            )
+            model_folder.mkdir(parents=True, exist_ok=True)
+            organized_dest = model_folder / final_filename
+            if final_vault_path.exists() and final_vault_path.resolve() != organized_dest.resolve():
+                shutil.copy2(final_vault_path, organized_dest)
+
             artifact.status = "ready"
-            artifact.vault_path = str(outcome.vault_path)
+            artifact.artifact_filename = final_filename
+            artifact.vault_path = str(final_vault_path)
             artifact.thumbnail_path = str(outcome.thumbnail_path) if outcome.thumbnail_path else None
             artifact.estimated_seconds = outcome.estimated_seconds
             artifact.filament_grams = outcome.filament_grams
-            artifact.file_size_bytes = outcome.file_size_bytes
+            artifact.file_size_bytes = (
+                final_vault_path.stat().st_size if final_vault_path.exists() else outcome.file_size_bytes
+            )
             artifact.slice_duration_ms = outcome.slice_duration_ms
             artifact.error_message = None
 
@@ -544,19 +614,19 @@ def _persist_artifact_outcome(
             for printer in printers:
                 adapter = get_printer_adapter(printer, settings, app_state)
                 if printer.adapter_type == "manual_sd":
-                    entry = adapter.upload_file(outcome.vault_path, artifact.artifact_filename)
+                    entry = adapter.upload_file(final_vault_path, final_filename)
                     db.add(
                         PrinterFile(
                             printer_id=printer.id,
                             artifact_id=artifact.id,
                             remote_path=entry.remote_path,
-                            file_size_bytes=entry.size_bytes or outcome.file_size_bytes,
+                            file_size_bytes=entry.size_bytes or artifact.file_size_bytes,
                             upload_status="exported_sd",
                             verified_on_printer=True,
                         )
                     )
                 else:
-                    remote_name = f"orcapod/{artifact.artifact_filename}"
+                    remote_name = f"orcapod/{final_filename}"
                     upload_status = "staged_vault"
                     verified = False
                     stored_remote = remote_name
@@ -567,7 +637,7 @@ def _persist_artifact_outcome(
                         and printer.host_ip
                     ):
                         try:
-                            entry = adapter.upload_file(outcome.vault_path, remote_name)
+                            entry = adapter.upload_file(final_vault_path, remote_name)
                             stored_remote = entry.remote_path
                             upload_status = "uploaded"
                             verified = True
@@ -581,7 +651,7 @@ def _persist_artifact_outcome(
                             printer_id=printer.id,
                             artifact_id=artifact.id,
                             remote_path=stored_remote,
-                            file_size_bytes=outcome.file_size_bytes,
+                            file_size_bytes=artifact.file_size_bytes,
                             upload_status=upload_status,
                             verified_on_printer=verified,
                         )

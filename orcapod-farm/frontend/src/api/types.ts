@@ -151,6 +151,7 @@ export interface HealthResponse {
   version: string;
   orcaslicer_detected: boolean;
   orcaslicer_bin: string | null;
+  sliced_output_dir?: string | null;
   profiles_count: number;
   printers_count: number;
   filaments_count: number;

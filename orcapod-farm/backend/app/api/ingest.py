@@ -26,7 +26,7 @@ from app.schemas import (
 from app.slicer.inbox import create_project_from_file
 from app.slicer.matcher import evaluate_fleet_capabilities
 from app.slicer.project_3mf import extract_3mf_project_intent
-from app.slicer.runner import execute_slice_batch, safe_slug
+from app.slicer.runner import execute_slice_batch, format_sliced_filename
 
 router = APIRouter(tags=["ingest"])
 
@@ -183,11 +183,15 @@ async def ingest_from_orcaslicer(
             if key not in seen_targets:
                 seen_targets[key] = printer.profile
 
-        project_slug = safe_slug(Path(project.name).stem)
-        mat_slug = safe_slug(applied_material)
+        object_stem = Path(project.name).stem
         for (_profile_id, nozzle), profile in seen_targets.items():
             ext = profile.output_format
-            art_filename = f"{project_slug}_{mat_slug}_{profile.slug}_{nozzle:g}mm{ext}"
+            art_filename = format_sliced_filename(
+                object_name=object_stem,
+                printer_model=profile.name,
+                material=applied_material,
+                output_format=ext,
+            )
             db.add(
                 SlicedArtifact(
                     batch_id=batch.id,

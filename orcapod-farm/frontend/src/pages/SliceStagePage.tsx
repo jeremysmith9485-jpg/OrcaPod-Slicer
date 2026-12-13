@@ -898,9 +898,20 @@ export function SliceStagePage() {
 
       {/* Slice Batches & Artifacts */}
       <div className="space-y-4">
-        <h3 className="text-sm font-semibold text-white">
-          4. Recent Slice Batches ({batches.length})
-        </h3>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-white">
+            4. Recent Slice Batches ({batches.length})
+          </h3>
+          {health?.sliced_output_dir && (
+            <p
+              className="text-[11px] text-slate-400 font-mono truncate max-w-full"
+              title={`${health.sliced_output_dir} (subfolders per printer model)`}
+            >
+              Output folder: <span className="text-slate-200">{health.sliced_output_dir}</span>
+              {" / <Printer Model>/"}
+            </p>
+          )}
+        </div>
 
         {batches.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-slate-800 p-8 text-center text-sm text-slate-400">
@@ -1039,6 +1050,14 @@ export function SliceStagePage() {
                           {art.output_format}
                         </span>
                       </div>
+                      {art.artifact_filename && (
+                        <p
+                          className="text-[11px] text-slate-300 font-mono truncate"
+                          title={art.artifact_filename}
+                        >
+                          {art.artifact_filename}
+                        </p>
+                      )}
 
                       {art.status === "ready" ? (
                         <>

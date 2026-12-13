@@ -40,6 +40,7 @@ private:
     wxCheckBox*   m_auto_slice_chk{ nullptr };
     wxButton*     m_slice_stage_btn{ nullptr };
     wxButton*     m_reload_btn{ nullptr };
+    wxButton*     m_folder_btn{ nullptr };
     wxButton*     m_browser_btn{ nullptr };
     wxButton*     m_conn_btn{ nullptr };
     wxWebView*    m_browser{ nullptr };

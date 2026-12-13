@@ -100,11 +100,28 @@ fs::path Engine::engine_data_dir() const
     return fs::path(Slic3r::data_dir()) / "orcapod" / "data";
 }
 
+fs::path Engine::default_sliced_output_dir() const
+{
+#ifdef _WIN32
+    const char* home_env = std::getenv("USERPROFILE");
+#else
+    const char* home_env = std::getenv("HOME");
+#endif
+    if (home_env != nullptr && *home_env != '\0') {
+        const fs::path docs = fs::path(home_env) / "Documents";
+        if (fs::exists(docs)) {
+            return docs / "OrcaPod Sliced Files";
+        }
+    }
+    return engine_data_dir() / "sliced_files";
+}
+
 BridgeConfig Engine::config() const
 {
     std::lock_guard<std::mutex> lock(m_cfg_mutex);
     if (!m_cfg_loaded) {
         BridgeConfig loaded;
+        loaded.sliced_output_dir = default_sliced_output_dir().string();
         const fs::path path = config_file_path();
         if (fs::exists(path)) {
             try {
@@ -117,6 +134,13 @@ BridgeConfig Engine::config() const
                     loaded.embedded_port = doc["embedded_port"].get<int>();
                 if (doc.contains("remote_url") && doc["remote_url"].is_string())
                     loaded.remote_url = doc["remote_url"].get<std::string>();
+                if (doc.contains("sliced_output_dir") && doc["sliced_output_dir"].is_string()) {
+                    const std::string dir_str = doc["sliced_output_dir"].get<std::string>();
+                    if (!dir_str.empty())
+                        loaded.sliced_output_dir = dir_str;
+                }
+                if (doc.contains("slicer_workers") && doc["slicer_workers"].is_number_integer())
+                    loaded.slicer_workers = doc["slicer_workers"].get<int>();
                 if (doc.contains("auto_slice") && doc["auto_slice"].is_boolean())
                     loaded.auto_slice = doc["auto_slice"].get<bool>();
                 if (doc.contains("auto_farm_on_slice") && doc["auto_farm_on_slice"].is_boolean())
@@ -137,6 +161,10 @@ BridgeConfig Engine::config() const
         if (loaded.embedded_port < 1024 || loaded.embedded_port > 65535) {
             loaded.embedded_port = 18420;
         }
+        if (loaded.sliced_output_dir.empty()) {
+            loaded.sliced_output_dir = default_sliced_output_dir().string();
+        }
+        loaded.slicer_workers = std::max(1, std::min(4, loaded.slicer_workers));
         const_cast<Engine*>(this)->m_cfg = loaded;
         const_cast<Engine*>(this)->m_cfg_loaded = true;
     }
@@ -150,6 +178,10 @@ void Engine::save_config(const BridgeConfig& cfg)
     if (clean.embedded_port < 1024 || clean.embedded_port > 65535) {
         clean.embedded_port = 18420;
     }
+    if (clean.sliced_output_dir.empty()) {
+        clean.sliced_output_dir = default_sliced_output_dir().string();
+    }
+    clean.slicer_workers = std::max(1, std::min(4, clean.slicer_workers));
 
     {
         std::lock_guard<std::mutex> lock(m_cfg_mutex);
@@ -164,6 +196,8 @@ void Engine::save_config(const BridgeConfig& cfg)
             {"use_remote", clean.use_remote},
             {"embedded_port", clean.embedded_port},
             {"remote_url", clean.remote_url},
+            {"sliced_output_dir", clean.sliced_output_dir},
+            {"slicer_workers", clean.slicer_workers},
             {"auto_slice", clean.auto_slice},
             {"auto_farm_on_slice", clean.auto_farm_on_slice},
             {"require_loaded_filament", clean.require_loaded_filament},
@@ -182,6 +216,14 @@ std::string Engine::active_base_url() const
         return normalize_url(cfg.remote_url);
     }
     return "http://127.0.0.1:" + std::to_string(cfg.embedded_port);
+}
+
+std::string Engine::active_sliced_output_dir() const
+{
+    const BridgeConfig cfg = config();
+    return cfg.sliced_output_dir.empty()
+        ? default_sliced_output_dir().string()
+        : cfg.sliced_output_dir;
 }
 
 bool Engine::is_ready() const
@@ -368,11 +410,18 @@ bool Engine::ensure_running_blocking(int timeout_ms)
             const std::string slicer_bin = find_slicer_binary();
             const std::string data_dir_str = data_dir.string();
             const std::string profiles_dir_str = (fs::path(Slic3r::resources_dir()) / "profiles").string();
+            const std::string output_dir_str = active_sliced_output_dir();
+            const std::string workers_str = std::to_string(std::max(1, std::min(4, cfg.slicer_workers)));
+            if (!output_dir_str.empty()) {
+                fs::create_directories(output_dir_str, ec);
+            }
 
             BOOST_LOG_TRIVIAL(info)
                 << "OrcaPod: starting embedded engine " << server_bin.string()
                 << " on 127.0.0.1:" << cfg.embedded_port
-                << " (ORCAPOD_ORCASLICER_BIN=" << slicer_bin << ")";
+                << " (ORCAPOD_ORCASLICER_BIN=" << slicer_bin
+                << ", ORCAPOD_SLICED_OUTPUT_DIR=" << output_dir_str
+                << ", workers=" << workers_str << ")";
 
 #ifdef _WIN32
             SetEnvironmentVariableW(L"ORCAPOD_DATA_DIR", utf8_to_wide(data_dir_str).c_str());
@@ -382,6 +431,10 @@ bool Engine::ensure_running_blocking(int timeout_ms)
             if (!profiles_dir_str.empty() && fs::is_directory(profiles_dir_str)) {
                 SetEnvironmentVariableW(L"ORCAPOD_PROFILES_DIR", utf8_to_wide(profiles_dir_str).c_str());
             }
+            if (!output_dir_str.empty()) {
+                SetEnvironmentVariableW(L"ORCAPOD_SLICED_OUTPUT_DIR", utf8_to_wide(output_dir_str).c_str());
+            }
+            SetEnvironmentVariableW(L"ORCAPOD_SLICER_MAX_WORKERS", utf8_to_wide(workers_str).c_str());
 
             if (m_job_handle == nullptr) {
                 HANDLE job = CreateJobObjectW(nullptr, nullptr);
@@ -438,6 +491,10 @@ bool Engine::ensure_running_blocking(int timeout_ms)
                 if (!profiles_dir_str.empty() && fs::is_directory(profiles_dir_str)) {
                     setenv("ORCAPOD_PROFILES_DIR", profiles_dir_str.c_str(), 1);
                 }
+                if (!output_dir_str.empty()) {
+                    setenv("ORCAPOD_SLICED_OUTPUT_DIR", output_dir_str.c_str(), 1);
+                }
+                setenv("ORCAPOD_SLICER_MAX_WORKERS", workers_str.c_str(), 1);
                 if (chdir(data_dir_str.c_str()) != 0) {}
                 int fd = open(log_str.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
                 if (fd >= 0) {

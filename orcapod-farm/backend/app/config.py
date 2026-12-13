@@ -56,6 +56,7 @@ class Settings(BaseSettings):
     frontend_dist_dir: Path | None = None
     orcaslicer_bin: str | None = None
     orcaslicer_profiles_dir: Path | None = None
+    sliced_output_dir: Path | None = None
     slicer_max_workers: int = Field(default=1, ge=1, le=16)
     slicer_timeout_seconds: int = Field(default=300, ge=10, le=1800)
     enable_telemetry_poller: bool = True
@@ -94,6 +95,11 @@ class Settings(BaseSettings):
     @property
     def sd_export_dir(self) -> Path:
         return self.data_dir / "sd_export"
+
+    @property
+    def resolved_sliced_output_dir(self) -> Path:
+        """Directory where human-readable sliced files are organized into per-printer-model subfolders."""
+        return self.sliced_output_dir if self.sliced_output_dir is not None else self.data_dir / "sliced_files"
 
     @property
     def inbox_dir(self) -> Path:
@@ -164,6 +170,7 @@ class Settings(BaseSettings):
             self.vault_dir,
             self.sources_dir,
             self.sd_export_dir,
+            self.resolved_sliced_output_dir,
             self.inbox_dir,
             self.profiles_dir,
         ):

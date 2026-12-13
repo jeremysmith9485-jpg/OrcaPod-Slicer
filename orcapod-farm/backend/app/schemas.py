@@ -306,6 +306,7 @@ class HealthResponse(BaseModel):
     version: str
     orcaslicer_detected: bool
     orcaslicer_bin: str | None
+    sliced_output_dir: str | None = None
     profiles_count: int
     printers_count: int
     filaments_count: int
