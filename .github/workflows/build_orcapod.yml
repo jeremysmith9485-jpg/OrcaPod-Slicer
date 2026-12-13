@@ -5,14 +5,25 @@ on:
     branches:
       - orcapod-main
   workflow_dispatch:
+    inputs:
+      target:
+        description: 'Which platform targets to build'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - linux
+          - windows
 
 concurrency:
-  group: orcapod-slicer-${{ github.ref }}
-  cancel-in-progress: true
+  group: orcapod-slicer-${{ github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   deps_linux:
     name: Deps Linux x86_64
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'linux' }}
     runs-on: ubuntu-24.04
     steps:
       - name: Free disk space
@@ -75,15 +86,17 @@ jobs:
       - name: Install Linux apt dependencies
         uses: ./.github/actions/apt-install-deps
 
+      - name: Build OrcaPod Slicer C++ AppImage
+        shell: bash
+        run: |
+          unset Python_ROOT_DIR Python3_ROOT_DIR pythonLocation || true
+          ./build_linux.sh -islL
+          ./scripts/check_appimage_libs.sh ./build/package ./build/package/bin/orca-slicer
+
       - name: Setup Node for OrcaPod UI
         uses: actions/setup-node@v4
         with:
           node-version: '20'
-
-      - name: Setup Python for OrcaPod Engine
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
 
       - name: Build bundled OrcaPod Farm Engine (Linux)
         shell: bash
@@ -92,7 +105,10 @@ jobs:
           npm ci || npm install
           npm run build
           cd ../..
-          python3 -m venv /tmp/orcapod-venv
+          if ! /usr/bin/python3 -m venv --help >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-venv python3-pip
+          fi
+          /usr/bin/python3 -m venv /tmp/orcapod-venv
           /tmp/orcapod-venv/bin/pip install --upgrade pip
           /tmp/orcapod-venv/bin/pip install -r orcapod-farm/backend/requirements.txt pyinstaller
           /tmp/orcapod-venv/bin/python -m PyInstaller \
@@ -124,12 +140,6 @@ jobs:
           rm -rf /tmp/orcapod-engine-dist/orcapod-engine
           mv /tmp/orcapod-engine-dist/orcapod-server /tmp/orcapod-engine-dist/orcapod-engine
           chmod +x /tmp/orcapod-engine-dist/orcapod-engine/orcapod-server
-
-      - name: Build OrcaPod Slicer C++ AppImage
-        shell: bash
-        run: |
-          ./build_linux.sh -islL
-          ./scripts/check_appimage_libs.sh ./build/package ./build/package/bin/orca-slicer
 
       - name: Inject preset caches & OrcaPod Engine into AppImage
         shell: bash
@@ -164,6 +174,7 @@ jobs:
 
   deps_windows:
     name: Deps Windows x64
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'windows' }}
     runs-on: windows-latest
     steps:
       - name: Checkout
