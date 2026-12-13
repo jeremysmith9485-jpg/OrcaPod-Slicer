@@ -44,11 +44,13 @@ _SQLITE_MIGRATIONS: dict[str, dict[str, str]] = {
         "triangle_count": "INTEGER",
         "file_size_bytes": "INTEGER",
         "origin_source": "VARCHAR(24) NOT NULL DEFAULT 'upload'",
+        "category": "VARCHAR(160)",
     },
     "slice_batches": {
         "filament_id": "INTEGER REFERENCES filaments(id) ON DELETE SET NULL",
         "color_count": "INTEGER NOT NULL DEFAULT 1",
         "selected_printer_ids_json": "TEXT",
+        "category": "VARCHAR(160)",
         "error_message": "TEXT",
         "completed_at": "DATETIME",
     },

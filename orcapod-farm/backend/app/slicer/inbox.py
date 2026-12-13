@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.config import Settings
 from app.db.models import Project
 from app.slicer.geometry import inspect_model_geometry
-from app.slicer.runner import safe_slug
+from app.slicer.runner import normalize_category_path, safe_slug
 
 SUPPORTED_EXTENSIONS = {".stl", ".3mf"}
 
@@ -23,6 +23,7 @@ def create_project_from_file(
     original_filename: str,
     project_name: str | None = None,
     origin_source: str = "upload",
+    category: str | None = None,
 ) -> Project:
     """Inspect geometry, store model in vault sources, and persist a Project record."""
     suffix = Path(original_filename).suffix.lower()
@@ -49,6 +50,7 @@ def create_project_from_file(
         triangle_count=geometry.triangle_count,
         file_size_bytes=dest_path.stat().st_size,
         origin_source=origin_source,
+        category=normalize_category_path(category),
     )
     db.add(project)
     db.commit()

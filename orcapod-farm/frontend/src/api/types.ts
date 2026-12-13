@@ -252,6 +252,7 @@ export interface Project {
   triangle_count: number | null;
   file_size_bytes: number | null;
   origin_source: string;
+  category?: string | null;
   created_at: string;
   detected_intent?: Extracted3mfIntent | null;
 }
@@ -336,6 +337,7 @@ export interface SlicedArtifact {
   slice_duration_ms: number | null;
   created_at: string;
   target_printer_names?: string[];
+  relative_output_path?: string | null;
 }
 
 export interface StagedPrinterFile {
@@ -347,6 +349,7 @@ export interface StagedPrinterFile {
   artifact_id: number | null;
   artifact_filename: string | null;
   target_material: string | null;
+  category?: string | null;
   remote_path: string;
   file_size_bytes: number | null;
   upload_status: string;
@@ -365,6 +368,7 @@ export interface SliceBatch {
   target_material: string;
   nozzle_diameter: number;
   color_count: number;
+  category?: string | null;
   overrides: ProcessOverrides;
   status: string;
   error_message: string | null;
@@ -470,8 +474,15 @@ export interface OrcaSlicerIngestResponse {
   applied_overrides: ProcessOverrides;
   capable_printer_count: number;
   capable_printer_names: string[];
+  applied_category?: string | null;
   batch: SliceBatch | null;
   message: string;
+}
+
+export interface CategoryLibraryResponse {
+  active_category: string | null;
+  categories: string[];
+  sliced_output_dir?: string | null;
 }
 
 export interface OrcaSlicerBridgeConfig {

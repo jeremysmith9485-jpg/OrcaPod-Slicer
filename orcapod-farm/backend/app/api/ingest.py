@@ -25,10 +25,16 @@ from app.schemas import (
     ProjectRead,
     SliceBatchRead,
 )
+from app.slicer.categories import ensure_category_saved, get_active_category
 from app.slicer.inbox import create_project_from_file
 from app.slicer.matcher import evaluate_fleet_capabilities
 from app.slicer.project_3mf import extract_3mf_project_intent
-from app.slicer.runner import execute_slice_batch, format_sliced_filename, request_cancel_batch
+from app.slicer.runner import (
+    execute_slice_batch,
+    format_sliced_filename,
+    normalize_category_path,
+    request_cancel_batch,
+)
 
 router = APIRouter(tags=["ingest"])
 
@@ -84,6 +90,7 @@ async def ingest_from_orcaslicer(
     supports_enabled: bool | None = Form(default=None),
     brim_enabled: bool | None = Form(default=None),
     preserve_all_settings: bool | None = Form(default=None),
+    category: str | None = Form(default=None),
     require_loaded_filament: bool = Form(default=False),
     auto_slice: bool = Form(default=True),
     wait: bool = Form(default=False),
@@ -99,6 +106,12 @@ async def ingest_from_orcaslicer(
             detail=f"Unsupported file format '{suffix}'. Send a .3mf or .stl project.",
         )
 
+    applied_category = (
+        normalize_category_path(category)
+        if category is not None
+        else get_active_category(db)
+    )
+
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
         shutil.copyfileobj(file.file, tmp)
         tmp_path = Path(tmp.name)
@@ -111,7 +124,10 @@ async def ingest_from_orcaslicer(
             original_filename=filename,
             project_name=name,
             origin_source="orcaslicer_fork",
+            category=applied_category,
         )
+        if applied_category:
+            ensure_category_saved(db, applied_category)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     finally:
@@ -199,6 +215,7 @@ async def ingest_from_orcaslicer(
             color_count=applied_colors,
             process_overrides_json=applied_overrides.model_dump_json(),
             selected_printer_ids_json=json.dumps([p.id for p in capable_printers]),
+            category=applied_category,
             status="queued",
         )
         db.add(batch)
@@ -255,8 +272,9 @@ async def ingest_from_orcaslicer(
         db.expire_all()
         batch_loaded = _load_batch_or_404(db, batch.id)
         batch_read = _serialize_batch(db, batch_loaded)
+        cat_note = f" [Category: {applied_category}]" if applied_category else ""
         message = (
-            f"Ingested '{project.name}' ({applied_material}, {applied_nozzle}mm) and queued "
+            f"Ingested '{project.name}' ({applied_material}, {applied_nozzle}mm){cat_note} and queued "
             f"fleet slice batch #{batch.id} for {len(capable_printers)} capable printer(s)."
         )
     elif auto_slice:
@@ -279,6 +297,7 @@ async def ingest_from_orcaslicer(
         applied_overrides=applied_overrides,
         capable_printer_count=len(capable_printers),
         capable_printer_names=capable_names,
+        applied_category=applied_category,
         batch=batch_read,
         message=message,
     )

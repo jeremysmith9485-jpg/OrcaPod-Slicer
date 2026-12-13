@@ -186,6 +186,114 @@ def safe_display_name(value: str) -> str:
     return cleaned or "item"
 
 
+def normalize_category_path(category: str | None) -> str | None:
+    """Normalize an optional category subfolder path (supports nested 'Group/Subgroup' safely)."""
+    if category is None:
+        return None
+    raw = category.strip()
+    if not raw:
+        return None
+    segments: list[str] = []
+    for raw_seg in re.split(r"[/\\]+", raw):
+        seg = raw_seg.strip()
+        if not seg or seg in {".", ".."}:
+            continue
+        cleaned = safe_display_name(seg)
+        if not cleaned or cleaned in {".", ".."}:
+            continue
+        segments.append(cleaned)
+    if not segments:
+        return None
+    joined = "/".join(segments)
+    if len(joined) > 160:
+        joined = joined[:160].rstrip(" /.")
+    return joined or None
+
+
+def resolve_organized_output_dir(
+    settings: Settings,
+    printer_model_name: str,
+    category: str | None = None,
+) -> Path:
+    """Return '<sliced_output_dir>/<Printer Model>[/<Category>...]' confined to model_root."""
+    model_root = settings.resolved_sliced_output_dir / safe_display_name(printer_model_name)
+    norm = normalize_category_path(category)
+    if not norm:
+        return model_root
+    target = model_root
+    for part in norm.split("/"):
+        target = target / part
+    try:
+        model_res = model_root.resolve()
+        target_res = target.resolve()
+        if not target_res.is_relative_to(model_res):
+            return model_root
+    except OSError:
+        return model_root
+    return target
+
+
+def format_relative_output_path(
+    printer_model_name: str,
+    category: str | None,
+    filename: str,
+) -> str:
+    """Format human-readable forward-slash relative path under sliced_output_dir."""
+    parts = [safe_display_name(printer_model_name)]
+    norm = normalize_category_path(category)
+    if norm:
+        parts.extend(norm.split("/"))
+    parts.append(filename)
+    return "/".join(parts)
+
+
+def move_batch_organized_files(
+    settings: Settings,
+    batch: SliceBatch,
+    old_category: str | None,
+    new_category: str | None,
+) -> int:
+    """Move ready organized files on disk when a batch's category changes."""
+    moved = 0
+    for art in batch.artifacts:
+        if art.status != "ready" or not art.artifact_filename:
+            continue
+        model_name = art.printer_profile.name
+        model_root = settings.resolved_sliced_output_dir / safe_display_name(model_name)
+        old_dir = resolve_organized_output_dir(settings, model_name, old_category)
+        new_dir = resolve_organized_output_dir(settings, model_name, new_category)
+        if old_dir.resolve() == new_dir.resolve():
+            continue
+
+        old_file = old_dir / art.artifact_filename
+        new_file = new_dir / art.artifact_filename
+        if old_file.is_file():
+            new_dir.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(old_file), str(new_file))
+            moved += 1
+
+            # Prune empty category folders strictly inside model_root without deleting model_root
+            model_res = model_root.resolve()
+            curr = old_dir
+            while True:
+                try:
+                    curr_res = curr.resolve()
+                except OSError:
+                    break
+                if curr_res == model_res or not curr_res.is_relative_to(model_res):
+                    break
+                try:
+                    curr.rmdir()
+                except OSError:
+                    break
+                curr = curr.parent
+        elif art.vault_path and Path(art.vault_path).is_file():
+            new_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(art.vault_path, new_file)
+            moved += 1
+    return moved
+
+
 def format_weight_token(filament_grams: float | None) -> str | None:
     """Format predicted filament usage as a compact weight token (e.g. '42.3g' or '18g')."""
     if filament_grams is None or filament_grams <= 0:
@@ -651,9 +759,11 @@ def _persist_artifact_outcome(
                     shutil.move(str(final_vault_path), str(renamed_path))
                     final_vault_path = renamed_path
 
-            # Copy into organized per-printer-model library folder
-            model_folder = settings.resolved_sliced_output_dir / safe_display_name(
-                artifact.printer_profile.name
+            # Copy into organized per-printer-model (and optional category) library folder
+            model_folder = resolve_organized_output_dir(
+                settings,
+                artifact.printer_profile.name,
+                artifact.batch.category,
             )
             model_folder.mkdir(parents=True, exist_ok=True)
             organized_dest = model_folder / final_filename

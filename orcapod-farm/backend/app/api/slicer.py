@@ -27,14 +27,19 @@ from app.db.models import (
     Spool,
 )
 from app.schemas import (
+    ActiveCategoryRequest,
     ArtifactSettingsInspectionRead,
+    BatchCategoryUpdate,
     CapabilityPreviewRequest,
     CapabilityPreviewResponse,
+    CategoryCreateRequest,
+    CategoryLibraryResponse,
     Extracted3mfIntentRead,
     InboxScanResponse,
     MaterialRequirementsRead,
     PrinterCapabilityItem,
     ProcessOverridesSchema,
+    ProjectCategoryUpdate,
     ProjectRead,
     ProjectSettingsRead,
     SettingComparisonItem,
@@ -42,6 +47,13 @@ from app.schemas import (
     SliceBatchRead,
     SlicedArtifactRead,
     StagedPrinterFileRead,
+)
+from app.slicer.categories import (
+    delete_saved_category,
+    ensure_category_saved,
+    get_active_category,
+    list_all_categories,
+    set_active_category,
 )
 from app.slicer.inbox import create_project_from_file, scan_inbox_directory
 from app.slicer.matcher import evaluate_fleet_capabilities
@@ -52,7 +64,14 @@ from app.slicer.project_3mf import (
     extract_raw_settings_from_file,
     format_setting_value,
 )
-from app.slicer.runner import execute_slice_batch, format_sliced_filename, request_cancel_batch
+from app.slicer.runner import (
+    execute_slice_batch,
+    format_relative_output_path,
+    format_sliced_filename,
+    move_batch_organized_files,
+    normalize_category_path,
+    request_cancel_batch,
+)
 
 router = APIRouter(tags=["slicer"])
 
@@ -132,6 +151,7 @@ def _serialize_staged_file(pf: PrinterFile) -> StagedPrinterFileRead:
         artifact_id=pf.artifact_id,
         artifact_filename=artifact.artifact_filename if artifact else Path(pf.remote_path).name,
         target_material=target_material,
+        category=batch.category if batch else None,
         remote_path=pf.remote_path,
         file_size_bytes=pf.file_size_bytes,
         upload_status=pf.upload_status,
@@ -193,6 +213,15 @@ def _serialize_batch(db: Session, batch: SliceBatch) -> SliceBatchRead:
                 if p.profile.slug == art.printer_profile.slug
                 and abs(p.nozzle_diameter - art.nozzle_diameter) <= 0.01
             ],
+            relative_output_path=(
+                format_relative_output_path(
+                    art.printer_profile.name,
+                    batch.category,
+                    art.artifact_filename,
+                )
+                if art.artifact_filename
+                else None
+            ),
         )
         for art in sorted(batch.artifacts, key=lambda a: a.id)
     ]
@@ -231,6 +260,7 @@ def _serialize_batch(db: Session, batch: SliceBatch) -> SliceBatchRead:
         target_material=batch.target_material,
         nozzle_diameter=batch.nozzle_diameter,
         color_count=batch.color_count,
+        category=batch.category,
         overrides=ProcessOverridesSchema(**overrides_dict),
         status=batch.status,
         error_message=batch.error_message,
@@ -305,6 +335,7 @@ async def upload_project(
     request: Request,
     file: UploadFile = File(...),
     name: str | None = Form(default=None),
+    category: str | None = Form(default=None),
     db: Session = Depends(get_db),
 ) -> ProjectRead:
     """Upload a .stl or .3mf file, inspect its geometry, and create a Project."""
@@ -329,7 +360,10 @@ async def upload_project(
             original_filename=filename,
             project_name=name,
             origin_source="upload",
+            category=category,
         )
+        if project.category:
+            ensure_category_saved(db, project.category)
         intent = extract_3mf_project_intent(Path(project.source_path))
         payload = ProjectRead.model_validate(project)
         payload.detected_intent = intent_to_schema(intent)
@@ -475,6 +509,14 @@ def create_slice_batch(
                 detail="No capable printers matched this model and material intent.",
             )
 
+    resolved_category = (
+        normalize_category_path(payload.category)
+        if payload.category is not None
+        else normalize_category_path(project.category)
+    )
+    if resolved_category:
+        project.category = resolved_category
+
     batch = SliceBatch(
         project_id=project.id,
         filament_id=payload.filament_id,
@@ -483,6 +525,7 @@ def create_slice_batch(
         color_count=payload.color_count,
         process_overrides_json=payload.overrides.model_dump_json(),
         selected_printer_ids_json=json.dumps([p.id for p in selected_printers]),
+        category=resolved_category,
         status="queued",
     )
     db.add(batch)
@@ -517,6 +560,8 @@ def create_slice_batch(
         )
 
     db.commit()
+    if resolved_category:
+        ensure_category_saved(db, resolved_category)
 
     settings: Settings = request.app.state.settings
     session_factory = request.app.state.session_factory
@@ -670,12 +715,125 @@ def inspect_artifact_settings(
     )
 
 
+# --- Output Categories & Re-categorization ---
+
+
+def _build_category_library(db: Session, settings: Settings) -> CategoryLibraryResponse:
+    return CategoryLibraryResponse(
+        active_category=get_active_category(db),
+        categories=list_all_categories(db, settings),
+        sliced_output_dir=str(settings.resolved_sliced_output_dir),
+    )
+
+
+@router.get("/categories", response_model=CategoryLibraryResponse)
+def get_categories(request: Request, db: Session = Depends(get_db)) -> CategoryLibraryResponse:
+    """List saved/discovered output categories and the currently active default category."""
+    return _build_category_library(db, _get_settings(request))
+
+
+@router.put("/categories/active", response_model=CategoryLibraryResponse)
+def update_active_category(
+    payload: ActiveCategoryRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> CategoryLibraryResponse:
+    """Set or clear the active default output category used for new auto-sliced plates."""
+    set_active_category(db, payload.category)
+    return _build_category_library(db, _get_settings(request))
+
+
+@router.post(
+    "/categories",
+    response_model=CategoryLibraryResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_category(
+    payload: CategoryCreateRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> CategoryLibraryResponse:
+    """Save a reusable category folder name (and optionally make it active)."""
+    norm = normalize_category_path(payload.name)
+    if not norm:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Category name cannot be empty or contain only invalid path characters.",
+        )
+    if payload.set_active:
+        set_active_category(db, norm)
+    else:
+        ensure_category_saved(db, norm)
+    return _build_category_library(db, _get_settings(request))
+
+
+@router.delete("/categories", response_model=CategoryLibraryResponse)
+def remove_category(
+    request: Request,
+    name: str = Query(..., min_length=1),
+    db: Session = Depends(get_db),
+) -> CategoryLibraryResponse:
+    """Remove a category from the saved quick-pick list without deleting any sliced files."""
+    delete_saved_category(db, name)
+    return _build_category_library(db, _get_settings(request))
+
+
+@router.patch("/projects/{project_id}/category", response_model=ProjectRead)
+def update_project_category(
+    project_id: int,
+    payload: ProjectCategoryUpdate,
+    db: Session = Depends(get_db),
+) -> ProjectRead:
+    """Assign or clear a project's category label."""
+    project = db.get(Project, project_id)
+    if not project:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found.")
+    norm = normalize_category_path(payload.category)
+    project.category = norm
+    db.commit()
+    if norm:
+        ensure_category_saved(db, norm)
+    db.refresh(project)
+    res = ProjectRead.model_validate(project)
+    src_path = Path(project.source_path)
+    if src_path.suffix.lower() == ".3mf" and src_path.is_file():
+        res.detected_intent = intent_to_schema(extract_3mf_project_intent(src_path))
+    return res
+
+
+@router.patch("/slice/batches/{batch_id}/category", response_model=SliceBatchRead)
+def update_batch_category(
+    batch_id: int,
+    payload: BatchCategoryUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> SliceBatchRead:
+    """Re-categorize a slice batch and move its ready organized files on disk."""
+    batch = _load_batch_or_404(db, batch_id)
+    settings = _get_settings(request)
+    old_category = normalize_category_path(batch.category)
+    new_category = normalize_category_path(payload.category)
+
+    move_batch_organized_files(settings, batch, old_category, new_category)
+
+    batch.category = new_category
+    if batch.project is not None:
+        batch.project.category = new_category
+    db.commit()
+    if new_category:
+        ensure_category_saved(db, new_category)
+
+    db.expire_all()
+    return _serialize_batch(db, _load_batch_or_404(db, batch_id))
+
+
 # --- Staged Local Printer Files ---
 
 
 @router.get("/files", response_model=list[StagedPrinterFileRead])
 def list_staged_files(
     printer_id: int | None = Query(default=None),
+    category: str | None = Query(default=None),
     db: Session = Depends(get_db),
 ) -> list[StagedPrinterFileRead]:
     """List staged files across the farm enriched with Matrix filament-match & bed-clear flags."""
@@ -694,4 +852,23 @@ def list_staged_files(
         stmt = stmt.where(PrinterFile.printer_id == printer_id)
 
     rows = list(db.scalars(stmt).unique().all())
+    if category is not None:
+        if category == "__uncategorized__":
+            rows = [
+                pf
+                for pf in rows
+                if pf.artifact is None
+                or pf.artifact.batch is None
+                or not normalize_category_path(pf.artifact.batch.category)
+            ]
+        else:
+            target_cat = normalize_category_path(category)
+            if target_cat is not None:
+                rows = [
+                    pf
+                    for pf in rows
+                    if pf.artifact is not None
+                    and pf.artifact.batch is not None
+                    and normalize_category_path(pf.artifact.batch.category) == target_cat
+                ]
     return [_serialize_staged_file(pf) for pf in rows]

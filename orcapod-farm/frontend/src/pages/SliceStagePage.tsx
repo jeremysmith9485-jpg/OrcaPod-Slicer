@@ -8,6 +8,8 @@ import {
   Cpu,
   Download,
   FileBox,
+  Folder,
+  FolderPlus,
   FolderSync,
   Layers,
   Loader2,
@@ -16,6 +18,7 @@ import {
   SlidersHorizontal,
   Trash2,
   UploadCloud,
+  X,
   XCircle,
 } from "lucide-react";
 import { ADAPTER_LABELS, api } from "../api/client";
@@ -55,6 +58,8 @@ export function SliceStagePage() {
   const [inboxMessage, setInboxMessage] = useState<string | null>(null);
   const [intentBanner, setIntentBanner] = useState<string | null>(null);
   const [inspectorTarget, setInspectorTarget] = useState<SettingsInspectorTarget | null>(null);
+  const [newCategoryInput, setNewCategoryInput] = useState("");
+  const [batchCategoryFilter, setBatchCategoryFilter] = useState<string>("__all__");
 
   const [selectedProjectId, setSelectedProjectId] = useState<number | null>(null);
   const [material, setMaterial] = useState("PLA");
@@ -81,6 +86,11 @@ export function SliceStagePage() {
     refetchInterval: 4000,
   });
   const filamentsQuery = useQuery({ queryKey: ["filaments"], queryFn: api.listFilaments });
+  const categoriesQuery = useQuery({
+    queryKey: ["categories"],
+    queryFn: api.getCategories,
+    refetchInterval: 8000,
+  });
 
   const batchesQuery = useQuery({
     queryKey: ["slice-batches"],
@@ -208,15 +218,54 @@ export function SliceStagePage() {
     }
   }, [previewQuery.data]);
 
+  const activeCategory = categoriesQuery.data?.active_category ?? null;
+  const savedCategories = categoriesQuery.data?.categories ?? [];
+
+  const invalidateCategoryViews = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["categories"] }),
+      queryClient.invalidateQueries({ queryKey: ["slice-batches"] }),
+      queryClient.invalidateQueries({ queryKey: ["projects"] }),
+      queryClient.invalidateQueries({ queryKey: ["staged-files"] }),
+    ]);
+  };
+
+  const setActiveCategoryMutation = useMutation({
+    mutationFn: (category: string | null) => api.setActiveCategory(category),
+    onSuccess: invalidateCategoryViews,
+  });
+
+  const createCategoryMutation = useMutation({
+    mutationFn: (name: string) => api.createCategory(name, true),
+    onSuccess: async () => {
+      setNewCategoryInput("");
+      await invalidateCategoryViews();
+    },
+  });
+
+  const deleteCategoryMutation = useMutation({
+    mutationFn: (name: string) => api.deleteCategory(name),
+    onSuccess: invalidateCategoryViews,
+  });
+
+  const updateBatchCategoryMutation = useMutation({
+    mutationFn: ({ batchId, category }: { batchId: number; category: string | null }) =>
+      api.updateBatchCategory(batchId, category),
+    onSuccess: invalidateCategoryViews,
+  });
+
   const uploadMutation = useMutation({
-    mutationFn: (file: File) => api.uploadProject(file),
+    mutationFn: (file: File) => api.uploadProject(file, undefined, activeCategory ?? undefined),
     onSuccess: async (project) => {
       setUploadError(null);
       setSelectedProjectId(project.id);
       if (project.detected_intent && project.detected_intent.config_keys_found > 0) {
         applyIntentToForm(project.id, project.detected_intent);
       }
-      await queryClient.invalidateQueries({ queryKey: ["projects"] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["projects"] }),
+        queryClient.invalidateQueries({ queryKey: ["categories"] }),
+      ]);
     },
     onError: (err: Error) => setUploadError(err.message),
   });
@@ -253,6 +302,7 @@ export function SliceStagePage() {
         color_count: colorCount,
         require_loaded_filament: requireLoadedFilament,
         printer_ids: selectedPrinterIds,
+        category: activeCategory ?? "",
         overrides,
       });
     },
@@ -260,6 +310,7 @@ export function SliceStagePage() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["slice-batches"] }),
         queryClient.invalidateQueries({ queryKey: ["staged-files"] }),
+        queryClient.invalidateQueries({ queryKey: ["categories"] }),
       ]);
     },
   });
@@ -303,6 +354,30 @@ export function SliceStagePage() {
   const preview = previewQuery.data;
   const batches = batchesQuery.data ?? [];
 
+  const allCategoryChoices = useMemo(() => {
+    const set = new Set<string>(savedCategories);
+    for (const b of batches) {
+      if (b.category) set.add(b.category);
+    }
+    if (activeCategory) set.add(activeCategory);
+    return Array.from(set).sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+  }, [savedCategories, batches, activeCategory]);
+
+  const filteredBatches = useMemo(() => {
+    if (batchCategoryFilter === "__all__") return batches;
+    if (batchCategoryFilter === "__uncategorized__") {
+      return batches.filter((b) => !b.category);
+    }
+    return batches.filter((b) => b.category === batchCategoryFilter);
+  }, [batches, batchCategoryFilter]);
+
+  const handleAddCategorySubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newCategoryInput.trim();
+    if (!trimmed) return;
+    createCategoryMutation.mutate(trimmed);
+  };
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -324,6 +399,97 @@ export function SliceStagePage() {
             <Cpu className="w-3.5 h-3.5" />
             {health?.orcaslicer_detected ? "OrcaSlicer CLI Ready" : "OrcaSlicer Binary Missing"}
           </span>
+        </div>
+      </div>
+
+      {/* Output Category Folder Selector */}
+      <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+              <Folder className="w-4 h-4 text-cyan-400" />
+              Output Category Folder
+            </h3>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Active category is applied automatically when slicing from <strong>Prepare</strong> (Slice plate) or <strong>Slice &amp; Stage</strong>. Nested paths like <code className="text-slate-300">Orders/Brackets</code> are supported.
+            </p>
+          </div>
+          <p className="text-[11px] font-mono text-slate-300 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 truncate max-w-full">
+            {(health?.sliced_output_dir || categoriesQuery.data?.sliced_output_dir || "sliced_files")}{" "}
+            / &lt;Printer Model&gt; /{" "}
+            <span className="text-cyan-300 font-semibold">
+              {activeCategory ? `${activeCategory}/` : "(root)"}
+            </span>
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={setActiveCategoryMutation.isPending}
+            onClick={() => setActiveCategoryMutation.mutate(null)}
+            className={`px-3 py-1.5 rounded-full text-xs font-medium border cursor-pointer transition-colors ${
+              activeCategory === null
+                ? "border-cyan-500 bg-cyan-500/20 text-cyan-200"
+                : "border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-600"
+            }`}
+          >
+            None (Printer Root)
+          </button>
+
+          {allCategoryChoices.map((cat) => {
+            const isActive = activeCategory === cat;
+            return (
+              <div
+                key={cat}
+                className={`inline-flex items-center rounded-full border text-xs font-medium transition-colors ${
+                  isActive
+                    ? "border-cyan-500 bg-cyan-500/20 text-cyan-200"
+                    : "border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-600"
+                }`}
+              >
+                <button
+                  type="button"
+                  disabled={setActiveCategoryMutation.isPending}
+                  onClick={() => setActiveCategoryMutation.mutate(cat)}
+                  className="inline-flex items-center gap-1.5 pl-3 pr-2 py-1.5 cursor-pointer"
+                >
+                  <Folder className="w-3 h-3 text-cyan-400" />
+                  <span>{cat}</span>
+                </button>
+                <button
+                  type="button"
+                  title={`Remove '${cat}' from quick-pick list (keeps files on disk)`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    deleteCategoryMutation.mutate(cat);
+                  }}
+                  className="pr-2.5 pl-1 py-1.5 text-slate-400 hover:text-rose-300 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            );
+          })}
+
+          <form onSubmit={handleAddCategorySubmit} className="flex items-center gap-1.5 ml-auto">
+            <input
+              type="text"
+              value={newCategoryInput}
+              onChange={(e) => setNewCategoryInput(e.target.value)}
+              placeholder="New category (e.g. Brackets)..."
+              maxLength={160}
+              className="rounded-xl bg-slate-950 border border-slate-700 px-3 py-1.5 text-xs text-white placeholder-slate-500 w-52 focus:outline-none focus:border-cyan-500"
+            />
+            <button
+              type="submit"
+              disabled={!newCategoryInput.trim() || createCategoryMutation.isPending}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-xs font-medium text-cyan-200 cursor-pointer disabled:opacity-50"
+            >
+              <FolderPlus className="w-3.5 h-3.5" />
+              Add / Set
+            </button>
+          </form>
         </div>
       </div>
 
@@ -413,7 +579,15 @@ export function SliceStagePage() {
                     }`}
                   >
                     <div className="min-w-0">
-                      <p className="text-sm font-medium text-white truncate">{p.name}</p>
+                      <div className="flex items-center gap-2">
+                        <p className="text-sm font-medium text-white truncate">{p.name}</p>
+                        {p.category && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 text-[10px] shrink-0">
+                            <Folder className="w-2.5 h-2.5" />
+                            {p.category}
+                          </span>
+                        )}
+                      </div>
                       <p className="text-[11px] text-slate-400 mt-0.5">
                         {p.bbox_x?.toFixed(1)} × {p.bbox_y?.toFixed(1)} × {p.bbox_z?.toFixed(1)} mm •
                         Ø{p.bounding_circle_diameter?.toFixed(1)} mm
@@ -907,25 +1081,70 @@ export function SliceStagePage() {
       <div className="space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-white">
-            4. Recent Slice Batches ({batches.length})
+            4. Recent Slice Batches ({filteredBatches.length}
+            {filteredBatches.length !== batches.length ? ` of ${batches.length}` : ""})
           </h3>
           {health?.sliced_output_dir && (
             <p
               className="text-[11px] text-slate-400 font-mono truncate max-w-full"
-              title={`${health.sliced_output_dir} (subfolders per printer model)`}
+              title={`${health.sliced_output_dir} (subfolders per printer model and category)`}
             >
               Output folder: <span className="text-slate-200">{health.sliced_output_dir}</span>
-              {" / <Printer Model>/"}
+              {activeCategory ? ` / <Printer Model> / ${activeCategory}/` : " / <Printer Model>/"}
             </p>
           )}
         </div>
 
-        {batches.length === 0 ? (
+        {(allCategoryChoices.length > 0 || batches.some((b) => b.category)) && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setBatchCategoryFilter("__all__")}
+              className={`px-2.5 py-1 rounded-full text-xs font-medium border cursor-pointer ${
+                batchCategoryFilter === "__all__"
+                  ? "border-cyan-500 bg-cyan-500/20 text-cyan-200"
+                  : "border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              All Categories
+            </button>
+            <button
+              type="button"
+              onClick={() => setBatchCategoryFilter("__uncategorized__")}
+              className={`px-2.5 py-1 rounded-full text-xs font-medium border cursor-pointer ${
+                batchCategoryFilter === "__uncategorized__"
+                  ? "border-cyan-500 bg-cyan-500/20 text-cyan-200"
+                  : "border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              Uncategorized
+            </button>
+            {allCategoryChoices.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setBatchCategoryFilter(cat)}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium border cursor-pointer ${
+                  batchCategoryFilter === cat
+                    ? "border-cyan-500 bg-cyan-500/20 text-cyan-200"
+                    : "border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                <Folder className="w-3 h-3 text-cyan-400" />
+                {cat}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {filteredBatches.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-slate-800 p-8 text-center text-sm text-slate-400">
-            Select a model above and click <strong>Slice &amp; Stage</strong> to run OrcaSlicer across your farm.
+            {batches.length === 0
+              ? "Select a model above and click Slice & Stage to run OrcaSlicer across your farm."
+              : "No slice batches in this category filter."}
           </div>
         ) : (
-          batches.map((batch) => (
+          filteredBatches.map((batch) => (
             <div
               key={batch.id}
               className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-4"
@@ -956,6 +1175,12 @@ export function SliceStagePage() {
                     >
                       {batch.status}
                     </span>
+                    {batch.category && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                        <Folder className="w-3 h-3" />
+                        {batch.category}
+                      </span>
+                    )}
                   </div>
                   <p className="text-xs text-slate-400 mt-0.5">
                     {batch.target_material} • {batch.nozzle_diameter}mm nozzle •{" "}
@@ -974,17 +1199,54 @@ export function SliceStagePage() {
                   </p>
                 </div>
 
-                {(batch.status === "queued" || batch.status === "running") && (
-                  <button
-                    type="button"
-                    disabled={cancelBatchMutation.isPending}
-                    onClick={() => cancelBatchMutation.mutate(batch.id)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 text-xs font-medium text-rose-300 cursor-pointer shrink-0 disabled:opacity-50"
+                <div className="flex items-center gap-2 shrink-0">
+                  <select
+                    aria-label={`Category folder for batch ${batch.id}`}
+                    value={batch.category ?? ""}
+                    disabled={updateBatchCategoryMutation.isPending}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === "__new__") {
+                        const entered = window.prompt(
+                          "New category folder name (e.g. Brackets or Customer Orders/Brackets):"
+                        );
+                        if (entered && entered.trim()) {
+                          updateBatchCategoryMutation.mutate({
+                            batchId: batch.id,
+                            category: entered.trim(),
+                          });
+                        }
+                        return;
+                      }
+                      updateBatchCategoryMutation.mutate({
+                        batchId: batch.id,
+                        category: val || null,
+                      });
+                    }}
+                    title="Move batch output files into a category subfolder under each printer model"
+                    className="rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-200 cursor-pointer"
                   >
-                    <XCircle className="w-3.5 h-3.5" />
-                    Cancel
-                  </button>
-                )}
+                    <option value="">Category: None (Root)</option>
+                    {allCategoryChoices.map((cat) => (
+                      <option key={cat} value={cat}>
+                        Category: {cat}
+                      </option>
+                    ))}
+                    <option value="__new__">+ New category...</option>
+                  </select>
+
+                  {(batch.status === "queued" || batch.status === "running") && (
+                    <button
+                      type="button"
+                      disabled={cancelBatchMutation.isPending}
+                      onClick={() => cancelBatchMutation.mutate(batch.id)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 text-xs font-medium text-rose-300 cursor-pointer shrink-0 disabled:opacity-50"
+                    >
+                      <XCircle className="w-3.5 h-3.5" />
+                      Cancel
+                    </button>
+                  )}
+                </div>
               </div>
 
               {/* Carried-Over Settings Strip from Main Slicer */}
@@ -1081,12 +1343,22 @@ export function SliceStagePage() {
                         </span>
                       </div>
                       {art.artifact_filename && (
-                        <p
-                          className="text-[11px] text-slate-300 font-mono truncate"
-                          title={art.artifact_filename}
-                        >
-                          {art.artifact_filename}
-                        </p>
+                        <>
+                          <p
+                            className="text-[11px] text-slate-300 font-mono truncate"
+                            title={art.relative_output_path ?? art.artifact_filename}
+                          >
+                            {art.artifact_filename}
+                          </p>
+                          {art.relative_output_path && (
+                            <p
+                              className="text-[10px] text-slate-500 font-mono truncate"
+                              title={art.relative_output_path}
+                            >
+                              {art.relative_output_path}
+                            </p>
+                          )}
+                        </>
                       )}
                       {art.target_printer_names && art.target_printer_names.length > 0 && (
                         <p

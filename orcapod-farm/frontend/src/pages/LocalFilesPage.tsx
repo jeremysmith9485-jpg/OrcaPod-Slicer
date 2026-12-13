@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Clock,
   Download,
+  Folder,
   FolderOpen,
   HardDrive,
   Play,
@@ -32,6 +33,7 @@ type StatusFilter = "all" | "on_printer" | "vault" | "ready";
 export function LocalFilesPage() {
   const queryClient = useQueryClient();
   const [selectedPrinterId, setSelectedPrinterId] = useState<number | undefined>(undefined);
+  const [selectedCategory, setSelectedCategory] = useState<string>("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [slotChoiceByFile, setSlotChoiceByFile] = useState<Record<number, number>>({});
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
@@ -39,9 +41,10 @@ export function LocalFilesPage() {
   const [inspectorTarget, setInspectorTarget] = useState<SettingsInspectorTarget | null>(null);
 
   const printersQuery = useQuery({ queryKey: ["printers"], queryFn: api.listPrinters });
+  const categoriesQuery = useQuery({ queryKey: ["categories"], queryFn: api.getCategories });
   const filesQuery = useQuery({
-    queryKey: ["staged-files", selectedPrinterId],
-    queryFn: () => api.listStagedFiles(selectedPrinterId),
+    queryKey: ["staged-files", selectedPrinterId, selectedCategory],
+    queryFn: () => api.listStagedFiles(selectedPrinterId, selectedCategory || undefined),
   });
 
   const printers = printersQuery.data ?? [];
@@ -194,6 +197,20 @@ export function LocalFilesPage() {
 
         <div className="flex flex-wrap items-center gap-2">
           <select
+            value={selectedCategory}
+            onChange={(e) => setSelectedCategory(e.target.value)}
+            className="rounded-xl bg-slate-900 border border-slate-700 px-3.5 py-2 text-sm text-white"
+          >
+            <option value="">All Categories</option>
+            <option value="__uncategorized__">Uncategorized</option>
+            {(categoriesQuery.data?.categories ?? []).map((cat) => (
+              <option key={cat} value={cat}>
+                {cat}
+              </option>
+            ))}
+          </select>
+
+          <select
             value={selectedPrinterId ?? ""}
             onChange={(e) =>
               setSelectedPrinterId(e.target.value ? Number(e.target.value) : undefined)
@@ -337,6 +354,12 @@ export function LocalFilesPage() {
                   {file.target_material && (
                     <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200">
                       {file.target_material}
+                    </span>
+                  )}
+                  {file.category && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                      <Folder className="w-3 h-3" />
+                      {file.category}
                     </span>
                   )}
                   {ready ? (

@@ -374,6 +374,7 @@ class ProjectRead(BaseModel):
     triangle_count: int | None
     file_size_bytes: int | None
     origin_source: str
+    category: str | None = None
     created_at: datetime
     detected_intent: Extracted3mfIntentRead | None = None
 
@@ -457,6 +458,7 @@ class SliceBatchCreateRequest(BaseModel):
     color_count: int = Field(default=1, ge=1, le=16)
     require_loaded_filament: bool = False
     printer_ids: list[int] | None = None
+    category: str | None = Field(default=None, max_length=160)
     overrides: ProcessOverridesSchema = Field(default_factory=ProcessOverridesSchema)
     run_sync: bool = False
 
@@ -479,6 +481,7 @@ class SlicedArtifactRead(BaseModel):
     slice_duration_ms: int | None
     created_at: datetime
     target_printer_names: list[str] = []
+    relative_output_path: str | None = None
 
 
 class StagedPrinterFileRead(BaseModel):
@@ -490,6 +493,7 @@ class StagedPrinterFileRead(BaseModel):
     artifact_id: int | None
     artifact_filename: str | None
     target_material: str | None
+    category: str | None = None
     remote_path: str
     file_size_bytes: int | None
     upload_status: str
@@ -508,6 +512,7 @@ class SliceBatchRead(BaseModel):
     target_material: str
     nozzle_diameter: float
     color_count: int
+    category: str | None = None
     overrides: ProcessOverridesSchema
     status: str
     error_message: str | None
@@ -662,6 +667,7 @@ class OrcaSlicerIngestResponse(BaseModel):
     applied_overrides: ProcessOverridesSchema
     capable_printer_count: int
     capable_printer_names: list[str]
+    applied_category: str | None = None
     batch: SliceBatchRead | None = None
     message: str
 
@@ -674,3 +680,29 @@ class OrcaSlicerBridgeConfigRead(BaseModel):
     suggested_orcapod_json: dict[str, Any]
     cli_command_example: str
     print_host_webui_hint: str
+
+
+# --- Output Category Library ---
+
+
+class CategoryLibraryResponse(BaseModel):
+    active_category: str | None = None
+    categories: list[str] = []
+    sliced_output_dir: str | None = None
+
+
+class CategoryCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=160)
+    set_active: bool = False
+
+
+class ActiveCategoryRequest(BaseModel):
+    category: str | None = Field(default=None, max_length=160)
+
+
+class ProjectCategoryUpdate(BaseModel):
+    category: str | None = Field(default=None, max_length=160)
+
+
+class BatchCategoryUpdate(BaseModel):
+    category: str | None = Field(default=None, max_length=160)

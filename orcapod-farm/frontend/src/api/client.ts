@@ -2,6 +2,7 @@ import type {
   ArtifactSettingsInspection,
   CameraInfo,
   CapabilityPreviewResponse,
+  CategoryLibraryResponse,
   DemoFarmSeedResponse,
   Filament,
   FilamentCreate,
@@ -154,17 +155,46 @@ export const api = {
 
   // --- Projects, Capability Matching & Slicing ---
   listProjects: () => request<Project[]>("/projects"),
-  uploadProject: (file: File, name?: string) => {
+  uploadProject: (file: File, name?: string, category?: string | null) => {
     const form = new FormData();
     form.append("file", file);
     if (name && name.trim()) {
       form.append("name", name.trim());
+    }
+    if (category && category.trim()) {
+      form.append("category", category.trim());
     }
     return request<Project>("/projects/upload", { method: "POST", body: form });
   },
   scanInbox: () => request<InboxScanResponse>("/projects/scan-inbox", { method: "POST" }),
   deleteProject: (id: number) =>
     request<void>(`/projects/${id}`, { method: "DELETE" }),
+
+  getCategories: () => request<CategoryLibraryResponse>("/categories"),
+  setActiveCategory: (category: string | null) =>
+    request<CategoryLibraryResponse>("/categories/active", {
+      method: "PUT",
+      body: JSON.stringify({ category }),
+    }),
+  createCategory: (name: string, setActive = true) =>
+    request<CategoryLibraryResponse>("/categories", {
+      method: "POST",
+      body: JSON.stringify({ name, set_active: setActive }),
+    }),
+  deleteCategory: (name: string) =>
+    request<CategoryLibraryResponse>(`/categories?name=${encodeURIComponent(name)}`, {
+      method: "DELETE",
+    }),
+  updateProjectCategory: (projectId: number, category: string | null) =>
+    request<Project>(`/projects/${projectId}/category`, {
+      method: "PATCH",
+      body: JSON.stringify({ category }),
+    }),
+  updateBatchCategory: (batchId: number, category: string | null) =>
+    request<SliceBatch>(`/slice/batches/${batchId}/category`, {
+      method: "PATCH",
+      body: JSON.stringify({ category }),
+    }),
 
   previewCapabilities: (payload: {
     project_id: number;
@@ -187,6 +217,7 @@ export const api = {
     color_count: number;
     require_loaded_filament: boolean;
     printer_ids: number[];
+    category?: string | null;
     overrides: ProcessOverrides;
   }) =>
     request<SliceBatch>("/slice/batches", {
@@ -205,8 +236,11 @@ export const api = {
   artifactDownloadUrl: (artifactId: number) => `/api/slice/artifacts/${artifactId}/download`,
   artifactThumbnailUrl: (artifactId: number) => `/api/slice/artifacts/${artifactId}/thumbnail`,
 
-  listStagedFiles: (printerId?: number) => {
-    const suffix = printerId !== undefined ? `?printer_id=${printerId}` : "";
+  listStagedFiles: (printerId?: number, category?: string) => {
+    const qs = new URLSearchParams();
+    if (printerId !== undefined) qs.set("printer_id", String(printerId));
+    if (category) qs.set("category", category);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return request<StagedPrinterFile[]>(`/files${suffix}`);
   },
 
