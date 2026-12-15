@@ -29,20 +29,20 @@ OrcaPodFarmPanel::OrcaPodFarmPanel(wxWindow* parent)
     auto* root_sizer = new wxBoxSizer(wxVERTICAL);
 
     auto* toolbar = new wxPanel(this, wxID_ANY);
-    toolbar->SetBackgroundColour(wxColour(30, 41, 59));
+    toolbar->SetBackgroundColour(wxColour(20, 20, 24));
     auto* tb_sizer = new wxBoxSizer(wxHORIZONTAL);
 
     m_status_text = new wxStaticText(
         toolbar,
         wxID_ANY,
         wxString::FromUTF8("OrcaPod Farm Engine: starting..."));
-    m_status_text->SetForegroundColour(wxColour(226, 232, 240));
+    m_status_text->SetForegroundColour(wxColour(244, 244, 245));
 
     m_auto_slice_chk = new wxCheckBox(
         toolbar,
         wxID_ANY,
         wxString::FromUTF8("Auto-slice farm on Slice plate"));
-    m_auto_slice_chk->SetForegroundColour(wxColour(226, 232, 240));
+    m_auto_slice_chk->SetForegroundColour(wxColour(244, 244, 245));
     m_auto_slice_chk->SetValue(Slic3r::OrcaPod::Engine::instance().config().auto_farm_on_slice);
 
     m_slice_stage_btn = new wxButton(toolbar, wxID_ANY, wxString::FromUTF8("Farm Slice & Stage Plate"));
@@ -66,7 +66,11 @@ OrcaPodFarmPanel::OrcaPodFarmPanel(wxWindow* parent)
         m_browser->Bind(wxEVT_WEBVIEW_NEWWINDOW, &OrcaPodFarmPanel::on_webview_newwindow, this);
     }
 
+    auto* accent_divider = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxSize(-1, 2));
+    accent_divider->SetBackgroundColour(wxColour(124, 58, 237));
+
     root_sizer->Add(toolbar, 0, wxEXPAND);
+    root_sizer->Add(accent_divider, 0, wxEXPAND);
     if (m_browser != nullptr) {
         root_sizer->Add(m_browser, 1, wxEXPAND);
     }

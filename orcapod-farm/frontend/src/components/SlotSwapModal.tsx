@@ -134,12 +134,12 @@ export function SlotSwapModal({
     updateWeightMutation.isPending;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/80 backdrop-blur-sm p-0 sm:p-4">
-      <div className="w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl border border-slate-700/80 bg-slate-900 shadow-2xl overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-zinc-950/80 backdrop-blur-sm p-0 sm:p-4">
+      <div className="w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl border border-zinc-700/80 bg-zinc-900 shadow-2xl overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-800">
           <div>
-            <p className="text-xs uppercase tracking-wider text-cyan-400 font-semibold">
+            <p className="text-xs uppercase tracking-wider text-purple-400 font-semibold">
               {printer.name} • {slot.slot_label}
             </p>
             <h2 className="text-lg font-bold text-white mt-0.5">
@@ -151,21 +151,21 @@ export function SlotSwapModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+            className="p-2 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Tabs */}
-        <div className="grid grid-cols-3 border-b border-slate-800 bg-slate-900/60 text-xs sm:text-sm font-medium">
+        <div className="grid grid-cols-3 border-b border-zinc-800 bg-zinc-900/60 text-xs sm:text-sm font-medium">
           <button
             type="button"
             onClick={() => setTab("shelf")}
             className={`py-3 border-b-2 transition-colors cursor-pointer ${
               tab === "shelf"
-                ? "border-cyan-400 text-cyan-300 bg-cyan-500/5"
-                : "border-transparent text-slate-400 hover:text-slate-200"
+                ? "border-purple-400 text-purple-300 bg-purple-500/5"
+                : "border-transparent text-zinc-400 hover:text-zinc-200"
             }`}
           >
             From Shelf ({shelfSpools.length})
@@ -175,8 +175,8 @@ export function SlotSwapModal({
             onClick={() => setTab("quick")}
             className={`py-3 border-b-2 transition-colors cursor-pointer ${
               tab === "quick"
-                ? "border-cyan-400 text-cyan-300 bg-cyan-500/5"
-                : "border-transparent text-slate-400 hover:text-slate-200"
+                ? "border-purple-400 text-purple-300 bg-purple-500/5"
+                : "border-transparent text-zinc-400 hover:text-zinc-200"
             }`}
           >
             Quick New Spool
@@ -186,8 +186,8 @@ export function SlotSwapModal({
             onClick={() => setTab("manage")}
             className={`py-3 border-b-2 transition-colors cursor-pointer ${
               tab === "manage"
-                ? "border-cyan-400 text-cyan-300 bg-cyan-500/5"
-                : "border-transparent text-slate-400 hover:text-slate-200"
+                ? "border-purple-400 text-purple-300 bg-purple-500/5"
+                : "border-transparent text-zinc-400 hover:text-zinc-200"
             }`}
           >
             Current / Unload
@@ -204,24 +204,24 @@ export function SlotSwapModal({
           {tab === "shelf" && (
             <div className="space-y-3">
               <div className="relative">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Filter shelf spools by material, color, label..."
-                  className="w-full rounded-xl bg-slate-950 border border-slate-700 pl-9 pr-3 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500"
+                  className="w-full rounded-xl bg-zinc-950 border border-zinc-700 pl-9 pr-3 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-purple-500"
                 />
               </div>
 
               {filteredShelf.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-slate-700 p-6 text-center text-sm text-slate-400">
-                  <Package className="w-6 h-6 mx-auto mb-2 text-slate-500" />
+                <div className="rounded-xl border border-dashed border-zinc-700 p-6 text-center text-sm text-zinc-400">
+                  <Package className="w-6 h-6 mx-auto mb-2 text-zinc-500" />
                   No matching spools on shelf. Use{" "}
                   <button
                     type="button"
                     onClick={() => setTab("quick")}
-                    className="text-cyan-400 underline cursor-pointer"
+                    className="text-purple-400 underline cursor-pointer"
                   >
                     Quick New Spool
                   </button>{" "}
@@ -235,7 +235,7 @@ export function SlotSwapModal({
                       type="button"
                       disabled={busy}
                       onClick={() => assignMutation.mutate(spool.id)}
-                      className="w-full flex items-center justify-between gap-3 p-3 rounded-xl border border-slate-800 bg-slate-950/80 hover:border-cyan-500/60 hover:bg-slate-800/60 transition-colors text-left cursor-pointer"
+                      className="w-full flex items-center justify-between gap-3 p-3 rounded-xl border border-zinc-800 bg-zinc-950/80 hover:border-purple-500/60 hover:bg-zinc-800/60 transition-colors text-left cursor-pointer"
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <span
@@ -246,7 +246,7 @@ export function SlotSwapModal({
                           <p className="text-sm font-semibold text-white truncate">
                             {spool.filament.material} • {spool.filament.color_name}
                           </p>
-                          <p className="text-xs text-slate-400 truncate">
+                          <p className="text-xs text-zinc-400 truncate">
                             {spool.filament.brand}
                             {spool.label ? ` • ${spool.label}` : ""}
                             {spool.location_note ? ` • ${spool.location_note}` : ""}
@@ -254,10 +254,10 @@ export function SlotSwapModal({
                         </div>
                       </div>
                       <div className="text-right shrink-0">
-                        <span className="text-sm font-semibold text-slate-200">
+                        <span className="text-sm font-semibold text-zinc-200">
                           {Math.round(spool.remaining_grams)}g
                         </span>
-                        <span className="block text-[11px] text-cyan-400">Tap to load</span>
+                        <span className="block text-[11px] text-purple-400">Tap to load</span>
                       </div>
                     </button>
                   ))}
@@ -274,8 +274,8 @@ export function SlotSwapModal({
                   onClick={() => setUseNewFilament(false)}
                   className={`flex-1 py-2 px-3 rounded-lg text-xs font-medium border cursor-pointer ${
                     !useNewFilament
-                      ? "border-cyan-500 bg-cyan-500/15 text-cyan-300"
-                      : "border-slate-700 text-slate-400"
+                      ? "border-purple-500 bg-purple-500/15 text-purple-300"
+                      : "border-zinc-700 text-zinc-400"
                   }`}
                 >
                   Existing Catalog Filament
@@ -285,8 +285,8 @@ export function SlotSwapModal({
                   onClick={() => setUseNewFilament(true)}
                   className={`flex-1 py-2 px-3 rounded-lg text-xs font-medium border cursor-pointer ${
                     useNewFilament
-                      ? "border-cyan-500 bg-cyan-500/15 text-cyan-300"
-                      : "border-slate-700 text-slate-400"
+                      ? "border-purple-500 bg-purple-500/15 text-purple-300"
+                      : "border-zinc-700 text-zinc-400"
                   }`}
                 >
                   Create New Filament
@@ -295,13 +295,13 @@ export function SlotSwapModal({
 
               {!useNewFilament ? (
                 <div>
-                  <label className="block text-xs font-medium text-slate-400 mb-1.5">
+                  <label className="block text-xs font-medium text-zinc-400 mb-1.5">
                     Select Filament
                   </label>
                   <select
                     value={selectedFilamentId}
                     onChange={(e) => setSelectedFilamentId(Number(e.target.value))}
-                    className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2.5 text-sm text-white focus:outline-none focus:border-cyan-500"
+                    className="w-full rounded-xl bg-zinc-950 border border-zinc-700 px-3 py-2.5 text-sm text-white focus:outline-none focus:border-purple-500"
                   >
                     {filaments.map((f) => (
                       <option key={f.id} value={f.id}>
@@ -311,46 +311,46 @@ export function SlotSwapModal({
                   </select>
                 </div>
               ) : (
-                <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
+                <div className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-950/60 p-3.5">
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-xs text-slate-400 mb-1">Material</label>
+                      <label className="block text-xs text-zinc-400 mb-1">Material</label>
                       <input
                         value={material}
                         onChange={(e) => setMaterial(e.target.value)}
                         placeholder="PLA, PETG, ASA..."
-                        className="w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-2 text-sm text-white"
+                        className="w-full rounded-lg bg-zinc-900 border border-zinc-700 px-2.5 py-2 text-sm text-white"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs text-slate-400 mb-1">Brand</label>
+                      <label className="block text-xs text-zinc-400 mb-1">Brand</label>
                       <input
                         value={brand}
                         onChange={(e) => setBrand(e.target.value)}
-                        className="w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-2 text-sm text-white"
+                        className="w-full rounded-lg bg-zinc-900 border border-zinc-700 px-2.5 py-2 text-sm text-white"
                       />
                     </div>
                   </div>
                   <div className="grid grid-cols-[1fr_auto] gap-3 items-end">
                     <div>
-                      <label className="block text-xs text-slate-400 mb-1">Color Name</label>
+                      <label className="block text-xs text-zinc-400 mb-1">Color Name</label>
                       <input
                         value={colorName}
                         onChange={(e) => setColorName(e.target.value)}
-                        className="w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-2 text-sm text-white"
+                        className="w-full rounded-lg bg-zinc-900 border border-zinc-700 px-2.5 py-2 text-sm text-white"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs text-slate-400 mb-1">Swatch</label>
+                      <label className="block text-xs text-zinc-400 mb-1">Swatch</label>
                       <input
                         type="color"
                         value={colorHex}
                         onChange={(e) => setColorHex(e.target.value)}
-                        className="h-9 w-12 rounded-lg bg-slate-900 border border-slate-700 p-0.5 cursor-pointer"
+                        className="h-9 w-12 rounded-lg bg-zinc-900 border border-zinc-700 p-0.5 cursor-pointer"
                       />
                     </div>
                   </div>
-                  <div className="flex flex-wrap gap-3 text-xs text-slate-300 pt-1">
+                  <div className="flex flex-wrap gap-3 text-xs text-zinc-300 pt-1">
                     <label className="inline-flex items-center gap-1.5 cursor-pointer">
                       <input
                         type="checkbox"
@@ -381,30 +381,30 @@ export function SlotSwapModal({
 
               <div className="grid grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs text-slate-400 mb-1">Spool Label</label>
+                  <label className="block text-xs text-zinc-400 mb-1">Spool Label</label>
                   <input
                     value={spoolLabel}
                     onChange={(e) => setSpoolLabel(e.target.value)}
                     placeholder="Optional"
-                    className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
+                    className="w-full rounded-xl bg-zinc-950 border border-zinc-700 px-3 py-2 text-sm text-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-slate-400 mb-1">Initial (g)</label>
+                  <label className="block text-xs text-zinc-400 mb-1">Initial (g)</label>
                   <input
                     type="number"
                     value={initialGrams}
                     onChange={(e) => setInitialGrams(e.target.value)}
-                    className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
+                    className="w-full rounded-xl bg-zinc-950 border border-zinc-700 px-3 py-2 text-sm text-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-slate-400 mb-1">Remaining (g)</label>
+                  <label className="block text-xs text-zinc-400 mb-1">Remaining (g)</label>
                   <input
                     type="number"
                     value={remainingGrams}
                     onChange={(e) => setRemainingGrams(e.target.value)}
-                    className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
+                    className="w-full rounded-xl bg-zinc-950 border border-zinc-700 px-3 py-2 text-sm text-white"
                   />
                 </div>
               </div>
@@ -413,7 +413,7 @@ export function SlotSwapModal({
                 type="button"
                 disabled={busy}
                 onClick={() => quickLoadMutation.mutate()}
-                className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-sm transition-colors cursor-pointer disabled:opacity-50"
+                className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-semibold text-sm transition-colors cursor-pointer disabled:opacity-50"
               >
                 <Plus className="w-4 h-4" />
                 Create & Load Into {slot.slot_label}
@@ -425,7 +425,7 @@ export function SlotSwapModal({
             <div className="space-y-4">
               {slot.spool ? (
                 <>
-                  <div className="flex items-center gap-3 p-3.5 rounded-xl border border-slate-800 bg-slate-950">
+                  <div className="flex items-center gap-3 p-3.5 rounded-xl border border-zinc-800 bg-zinc-950">
                     <span
                       className="w-8 h-8 rounded-full border border-white/20 shrink-0"
                       style={{ backgroundColor: slot.spool.filament.color_hex }}
@@ -434,7 +434,7 @@ export function SlotSwapModal({
                       <p className="font-semibold text-white">
                         {slot.spool.filament.material} • {slot.spool.filament.color_name}
                       </p>
-                      <p className="text-xs text-slate-400">
+                      <p className="text-xs text-zinc-400">
                         {slot.spool.filament.brand}
                         {slot.spool.label ? ` • ${slot.spool.label}` : ""}
                       </p>
@@ -442,7 +442,7 @@ export function SlotSwapModal({
                   </div>
 
                   <div>
-                    <label className="block text-xs font-medium text-slate-400 mb-1.5">
+                    <label className="block text-xs font-medium text-zinc-400 mb-1.5">
                       Update Remaining Filament (grams)
                     </label>
                     <div className="flex gap-2">
@@ -450,13 +450,13 @@ export function SlotSwapModal({
                         type="number"
                         value={editGrams}
                         onChange={(e) => setEditGrams(e.target.value)}
-                        className="flex-1 rounded-xl bg-slate-950 border border-slate-700 px-3 py-2.5 text-sm text-white"
+                        className="flex-1 rounded-xl bg-zinc-950 border border-zinc-700 px-3 py-2.5 text-sm text-white"
                       />
                       <button
                         type="button"
                         disabled={busy}
                         onClick={() => updateWeightMutation.mutate()}
-                        className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-sm cursor-pointer disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-semibold text-sm cursor-pointer disabled:opacity-50"
                       >
                         <Check className="w-4 h-4" /> Save
                       </button>
@@ -474,7 +474,7 @@ export function SlotSwapModal({
                   </button>
                 </>
               ) : (
-                <div className="rounded-xl border border-dashed border-slate-700 p-6 text-center text-sm text-slate-400">
+                <div className="rounded-xl border border-dashed border-zinc-700 p-6 text-center text-sm text-zinc-400">
                   This slot is currently empty. Switch to <strong>From Shelf</strong> or{" "}
                   <strong>Quick New Spool</strong> to load filament.
                 </div>

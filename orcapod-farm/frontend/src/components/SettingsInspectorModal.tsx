@@ -78,31 +78,31 @@ export function SettingsInspectorModal({ target, onClose }: SettingsInspectorMod
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-zinc-950/80 backdrop-blur-sm flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-4xl max-h-[88vh] rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl flex flex-col overflow-hidden"
+        className="w-full max-w-4xl max-h-[88vh] rounded-2xl border border-zinc-700 bg-zinc-900 shadow-2xl flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-slate-800 bg-slate-950/60">
+        <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-zinc-800 bg-zinc-950/60">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <SlidersHorizontal className="w-4 h-4 text-cyan-400 shrink-0" />
+              <SlidersHorizontal className="w-4 h-4 text-purple-400 shrink-0" />
               <h3 className="text-base font-semibold text-white truncate">
                 {target.title}
               </h3>
             </div>
             {target.mode === "artifact" && artifactQuery.data && (
-              <p className="text-xs text-slate-400 mt-1 flex flex-wrap items-center gap-1.5">
+              <p className="text-xs text-zinc-400 mt-1 flex flex-wrap items-center gap-1.5">
                 <span>
                   Main Slicer:{" "}
-                  <strong className="text-slate-200">
+                  <strong className="text-zinc-200">
                     {artifactQuery.data.source_printer_model ?? "Unknown"}
                   </strong>
                 </span>
-                <ArrowRight className="w-3.5 h-3.5 text-cyan-400" />
+                <ArrowRight className="w-3.5 h-3.5 text-purple-400" />
                 <span>
                   Target Output:{" "}
                   <strong className="text-white">
@@ -120,13 +120,13 @@ export function SettingsInspectorModal({ target, onClose }: SettingsInspectorMod
               </p>
             )}
             {target.mode === "project" && projectQuery.data && (
-              <p className="text-xs text-slate-400 mt-1">
+              <p className="text-xs text-zinc-400 mt-1">
                 Captured{" "}
-                <strong className="text-slate-200">
+                <strong className="text-zinc-200">
                   {Object.keys(projectQuery.data.raw_settings).length}
                 </strong>{" "}
                 OrcaSlicer keys from{" "}
-                <span className="font-mono text-slate-300">
+                <span className="font-mono text-zinc-300">
                   {projectQuery.data.source_filename}
                 </span>
               </p>
@@ -136,7 +136,7 @@ export function SettingsInspectorModal({ target, onClose }: SettingsInspectorMod
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+            className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -145,8 +145,8 @@ export function SettingsInspectorModal({ target, onClose }: SettingsInspectorMod
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
           {isLoading ? (
-            <div className="flex items-center justify-center gap-2 py-12 text-sm text-slate-400">
-              <Loader2 className="w-4 h-4 animate-spin text-cyan-400" />
+            <div className="flex items-center justify-center gap-2 py-12 text-sm text-zinc-400">
+              <Loader2 className="w-4 h-4 animate-spin text-purple-400" />
               Reading sliced settings from disk...
             </div>
           ) : error ? (
@@ -179,7 +179,7 @@ export function SettingsInspectorModal({ target, onClose }: SettingsInspectorMod
                           {artifactQuery.data.matched_count} /{" "}
                           {artifactQuery.data.compared_count} settings carried over identically
                         </p>
-                        <p className="text-[11px] text-slate-300 mt-0.5">
+                        <p className="text-[11px] text-zinc-300 mt-0.5">
                           Inspected {artifactQuery.data.source_keys_count} source keys vs{" "}
                           {artifactQuery.data.artifact_keys_count} output keys inside{" "}
                           <span className="font-mono">{artifactQuery.data.artifact_filename}</span>
@@ -190,9 +190,9 @@ export function SettingsInspectorModal({ target, onClose }: SettingsInspectorMod
                     <button
                       type="button"
                       onClick={() => setShowRaw((s) => !s)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-950 hover:bg-slate-800 text-xs text-slate-200 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-700 bg-zinc-950 hover:bg-zinc-800 text-xs text-zinc-200 cursor-pointer"
                     >
-                      <FileCode2 className="w-3.5 h-3.5 text-cyan-400" />
+                      <FileCode2 className="w-3.5 h-3.5 text-purple-400" />
                       {showRaw
                         ? "Hide Raw Output Keys"
                         : `View All ${Object.keys(rawMap).length} Output Keys`}
@@ -205,24 +205,24 @@ export function SettingsInspectorModal({ target, onClose }: SettingsInspectorMod
                       (cat) => (
                         <div
                           key={cat}
-                          className="rounded-xl border border-slate-800 bg-slate-950/60 overflow-hidden"
+                          className="rounded-xl border border-zinc-800 bg-zinc-950/60 overflow-hidden"
                         >
-                          <div className="px-4 py-2 bg-slate-950 border-b border-slate-800 text-xs font-semibold text-cyan-300">
+                          <div className="px-4 py-2 bg-zinc-950 border-b border-zinc-800 text-xs font-semibold text-purple-300">
                             {cat}
                           </div>
-                          <div className="divide-y divide-slate-800/70">
+                          <div className="divide-y divide-zinc-800/70">
                             {groupedComparisons[cat].map((row) => (
                               <div
                                 key={row.key}
                                 className="grid grid-cols-12 items-center gap-2 px-4 py-2 text-xs"
                               >
-                                <div className="col-span-5 text-slate-300 font-medium">
+                                <div className="col-span-5 text-zinc-300 font-medium">
                                   {row.label}
-                                  <span className="ml-1.5 text-[10px] font-mono text-slate-500">
+                                  <span className="ml-1.5 text-[10px] font-mono text-zinc-500">
                                     ({row.key})
                                   </span>
                                 </div>
-                                <div className="col-span-3 font-mono text-slate-200 truncate" title={row.source_value ?? ""}>
+                                <div className="col-span-3 font-mono text-zinc-200 truncate" title={row.source_value ?? ""}>
                                   {row.source_value ?? "—"}
                                 </div>
                                 <div className="col-span-3 font-mono text-white truncate" title={row.artifact_value ?? ""}>
@@ -251,7 +251,7 @@ export function SettingsInspectorModal({ target, onClose }: SettingsInspectorMod
 
               {/* Searchable Raw Settings Table */}
               {(showRaw || target.mode === "project") && (
-                <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-4 space-y-3">
+                <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-4 space-y-3">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <h4 className="text-xs font-semibold text-white">
                       {target.mode === "artifact"
@@ -259,33 +259,33 @@ export function SettingsInspectorModal({ target, onClose }: SettingsInspectorMod
                         : `All Captured Main-Slicer Settings (${filteredRawEntries.length} / ${Object.keys(rawMap).length})`}
                     </h4>
                     <div className="relative w-full sm:w-72">
-                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                      <Search className="w-3.5 h-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
                       <input
                         type="text"
                         value={search}
                         onChange={(e) => setSearch(e.target.value)}
                         placeholder="Filter keys (e.g. speed, fan, support)..."
-                        className="w-full rounded-lg bg-slate-900 border border-slate-700 pl-8 pr-3 py-1.5 text-xs text-white placeholder:text-slate-500"
+                        className="w-full rounded-lg bg-zinc-900 border border-zinc-700 pl-8 pr-3 py-1.5 text-xs text-white placeholder:text-zinc-500"
                       />
                     </div>
                   </div>
 
-                  <div className="max-h-72 overflow-y-auto rounded-lg border border-slate-800 divide-y divide-slate-800/70">
+                  <div className="max-h-72 overflow-y-auto rounded-lg border border-zinc-800 divide-y divide-zinc-800/70">
                     {filteredRawEntries.map(([key, val]) => (
                       <div
                         key={key}
-                        className="grid grid-cols-12 gap-2 px-3 py-1.5 text-[11px] hover:bg-slate-900/60"
+                        className="grid grid-cols-12 gap-2 px-3 py-1.5 text-[11px] hover:bg-zinc-900/60"
                       >
-                        <span className="col-span-5 font-mono text-cyan-300 break-all">
+                        <span className="col-span-5 font-mono text-purple-300 break-all">
                           {key}
                         </span>
-                        <span className="col-span-7 font-mono text-slate-200 break-all">
+                        <span className="col-span-7 font-mono text-zinc-200 break-all">
                           {val}
                         </span>
                       </div>
                     ))}
                     {filteredRawEntries.length === 0 && (
-                      <p className="p-4 text-center text-xs text-slate-500">
+                      <p className="p-4 text-center text-xs text-zinc-500">
                         No settings matched &ldquo;{search}&rdquo;.
                       </p>
                     )}

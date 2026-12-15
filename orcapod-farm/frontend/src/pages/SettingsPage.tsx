@@ -225,7 +225,7 @@ export function SettingsPage() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h2 className="text-2xl font-bold tracking-tight text-white">Farm Setup &amp; Profiles</h2>
-          <p className="text-sm text-slate-400 mt-0.5">
+          <p className="text-sm text-zinc-400 mt-0.5">
             Register printers, configure LAN credentials, and inspect the 10 pre-seeded hardware templates.
           </p>
         </div>
@@ -235,7 +235,7 @@ export function SettingsPage() {
               type="button"
               disabled={seedMutation.isPending}
               onClick={() => seedMutation.mutate()}
-              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 font-medium text-sm cursor-pointer"
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-purple-500/40 bg-purple-500/10 hover:bg-purple-500/20 text-purple-300 font-medium text-sm cursor-pointer"
             >
               <Sparkles className="w-4 h-4" />
               Load 14-Printer Starter Farm
@@ -245,7 +245,7 @@ export function SettingsPage() {
             type="button"
             disabled={profiles.length === 0}
             onClick={openCreateModal}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-sm cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-semibold text-sm cursor-pointer"
           >
             <Plus className="w-4 h-4" /> Add Printer
           </button>
@@ -253,14 +253,14 @@ export function SettingsPage() {
       </div>
 
       {/* Sub-tabs */}
-      <div className="flex gap-2 border-b border-slate-800">
+      <div className="flex gap-2 border-b border-zinc-800">
         <button
           type="button"
           onClick={() => setSubTab("printers")}
           className={`px-4 py-2.5 text-sm font-medium border-b-2 cursor-pointer ${
             subTab === "printers"
-              ? "border-cyan-400 text-cyan-300"
-              : "border-transparent text-slate-400 hover:text-white"
+              ? "border-purple-400 text-purple-300"
+              : "border-transparent text-zinc-400 hover:text-white"
           }`}
         >
           Configured Printers ({printers.length})
@@ -270,8 +270,8 @@ export function SettingsPage() {
           onClick={() => setSubTab("profiles")}
           className={`px-4 py-2.5 text-sm font-medium border-b-2 cursor-pointer ${
             subTab === "profiles"
-              ? "border-cyan-400 text-cyan-300"
-              : "border-transparent text-slate-400 hover:text-white"
+              ? "border-purple-400 text-purple-300"
+              : "border-transparent text-zinc-400 hover:text-white"
           }`}
         >
           Hardware Templates ({profiles.length})
@@ -281,8 +281,8 @@ export function SettingsPage() {
           onClick={() => setSubTab("orcaslicer")}
           className={`px-4 py-2.5 text-sm font-medium border-b-2 cursor-pointer ${
             subTab === "orcaslicer"
-              ? "border-cyan-400 text-cyan-300"
-              : "border-transparent text-slate-400 hover:text-white"
+              ? "border-purple-400 text-purple-300"
+              : "border-transparent text-zinc-400 hover:text-white"
           }`}
         >
           OrcaSlicer Link &amp; Fork
@@ -291,7 +291,7 @@ export function SettingsPage() {
 
       {subTab === "printers" ? (
         printers.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-slate-800 p-10 text-center text-sm text-slate-400">
+          <div className="rounded-2xl border border-dashed border-zinc-800 p-10 text-center text-sm text-zinc-400">
             No printers added yet. Click <strong>Add Printer</strong> or{" "}
             <strong>Load 14-Printer Starter Farm</strong> above.
           </div>
@@ -300,7 +300,7 @@ export function SettingsPage() {
             {printers.map((printer) => (
               <div
                 key={printer.id}
-                className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 flex items-start justify-between gap-4"
+                className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4 flex items-start justify-between gap-4"
               >
                 <div className="space-y-1.5 min-w-0">
                   <div className="flex items-center gap-2">
@@ -314,10 +314,10 @@ export function SettingsPage() {
                       </span>
                     )}
                   </div>
-                  <p className="text-xs text-slate-400">
+                  <p className="text-xs text-zinc-400">
                     {printer.profile.name} • {ADAPTER_LABELS[printer.adapter_type] ?? printer.adapter_type}
                   </p>
-                  <p className="text-xs text-slate-400">
+                  <p className="text-xs text-zinc-400">
                     {printer.host_ip
                       ? `${printer.host_ip}${printer.port ? `:${printer.port}` : ""}`
                       : "Manual SD export"}
@@ -343,7 +343,7 @@ export function SettingsPage() {
                   {pairResults[printer.id] && (
                     <p
                       className={`text-[11px] ${
-                        pairResults[printer.id].paired ? "text-emerald-300" : "text-cyan-300"
+                        pairResults[printer.id].paired ? "text-emerald-300" : "text-purple-300"
                       }`}
                     >
                       {pairResults[printer.id].message}
@@ -367,7 +367,7 @@ export function SettingsPage() {
                     type="button"
                     disabled={testingPrinterId === printer.id}
                     onClick={() => testConnMutation.mutate(printer.id)}
-                    className="p-2 rounded-lg border border-cyan-500/30 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 cursor-pointer disabled:opacity-50"
+                    className="p-2 rounded-lg border border-purple-500/30 bg-purple-500/10 hover:bg-purple-500/20 text-purple-300 cursor-pointer disabled:opacity-50"
                     title="Test connection"
                   >
                     <PlugZap className="w-4 h-4" />
@@ -375,7 +375,7 @@ export function SettingsPage() {
                   <button
                     type="button"
                     onClick={() => openEditModal(printer)}
-                    className="p-2 rounded-lg border border-slate-700 bg-slate-950 hover:bg-slate-800 text-slate-300 cursor-pointer"
+                    className="p-2 rounded-lg border border-zinc-700 bg-zinc-950 hover:bg-zinc-800 text-zinc-300 cursor-pointer"
                     title="Edit printer"
                   >
                     <Pencil className="w-4 h-4" />
@@ -402,37 +402,37 @@ export function SettingsPage() {
           {profiles.map((profile: PrinterProfile) => (
             <div
               key={profile.id}
-              className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-2"
+              className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4 space-y-2"
             >
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <h3 className="font-semibold text-white flex items-center gap-2">
-                    <Cpu className="w-4 h-4 text-cyan-400" />
+                    <Cpu className="w-4 h-4 text-purple-400" />
                     {profile.name}
                   </h3>
-                  <p className="text-xs text-slate-400">
+                  <p className="text-xs text-zinc-400">
                     {profile.manufacturer} • {ADAPTER_LABELS[profile.default_adapter_type]}
                   </p>
                 </div>
-                <span className="px-2 py-0.5 rounded bg-slate-800 text-[11px] text-cyan-300 font-mono">
+                <span className="px-2 py-0.5 rounded bg-zinc-800 text-[11px] text-purple-300 font-mono">
                   {profile.output_format}
                 </span>
               </div>
-              <div className="flex flex-wrap gap-1.5 text-[11px] text-slate-300">
-                <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800">
+              <div className="flex flex-wrap gap-1.5 text-[11px] text-zinc-300">
+                <span className="px-2 py-0.5 rounded bg-zinc-950 border border-zinc-800">
                   {profile.bed_shape === "circular"
                     ? `Circular Ø${profile.bed_diameter} × ${profile.bed_z} mm`
                     : `${profile.bed_x} × ${profile.bed_y} × ${profile.bed_z} mm`}
                 </span>
-                <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800">
+                <span className="px-2 py-0.5 rounded bg-zinc-950 border border-zinc-800">
                   Max {profile.max_nozzle_temp}°C / Bed {profile.max_bed_temp}°C
                 </span>
-                <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800">
+                <span className="px-2 py-0.5 rounded bg-zinc-950 border border-zinc-800">
                   {profile.default_slot_count} default{" "}
                   {profile.default_slot_count === 1 ? "slot" : "slots"}
                 </span>
                 {profile.enclosed && (
-                  <span className="px-2 py-0.5 rounded bg-slate-950 border border-slate-800">
+                  <span className="px-2 py-0.5 rounded bg-zinc-950 border border-zinc-800">
                     Enclosed
                   </span>
                 )}
@@ -442,17 +442,17 @@ export function SettingsPage() {
                   </span>
                 )}
               </div>
-              {profile.notes && <p className="text-xs text-slate-400">{profile.notes}</p>}
+              {profile.notes && <p className="text-xs text-zinc-400">{profile.notes}</p>}
             </div>
           ))}
         </div>
       ) : (
         <div className="space-y-4">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3">
+            <div className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-                  <Link2 className="w-4 h-4 text-cyan-400" />
+                  <Link2 className="w-4 h-4 text-purple-400" />
                   1. Stock OrcaSlicer Device Tab Bridge
                 </h3>
                 <span
@@ -467,11 +467,11 @@ export function SettingsPage() {
                     : "Server CLI Not Detected"}
                 </span>
               </div>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-zinc-400">
                 {bridgeConfigQuery.data?.print_host_webui_hint ??
                   "Point OrcaSlicer Printer Settings -> Device UI URL to OrcaPod Web UI."}
               </p>
-              <div className="rounded-xl bg-slate-950 border border-slate-800 p-3 flex items-center justify-between gap-2 text-xs font-mono text-cyan-300">
+              <div className="rounded-xl bg-zinc-950 border border-zinc-800 p-3 flex items-center justify-between gap-2 text-xs font-mono text-purple-300">
                 <span className="truncate">
                   {bridgeConfigQuery.data?.web_ui_url ?? window.location.origin}
                 </span>
@@ -483,7 +483,7 @@ export function SettingsPage() {
                       bridgeConfigQuery.data?.web_ui_url ?? window.location.origin
                     )
                   }
-                  className="p-1.5 rounded-lg border border-slate-700 hover:bg-slate-800 text-slate-300 cursor-pointer shrink-0"
+                  className="p-1.5 rounded-lg border border-zinc-700 hover:bg-zinc-800 text-zinc-300 cursor-pointer shrink-0"
                   title="Copy URL"
                 >
                   {copiedKey === "webui" ? (
@@ -494,11 +494,11 @@ export function SettingsPage() {
                 </button>
               </div>
               <div>
-                <p className="text-[11px] font-medium text-slate-300 mb-1">
-                  Thin Fork <code className="text-cyan-300">orcapod.json</code> config:
+                <p className="text-[11px] font-medium text-zinc-300 mb-1">
+                  Thin Fork <code className="text-purple-300">orcapod.json</code> config:
                 </p>
                 <div className="relative">
-                  <pre className="rounded-xl bg-slate-950 border border-slate-800 p-3 text-[11px] font-mono text-slate-200 overflow-x-auto">
+                  <pre className="rounded-xl bg-zinc-950 border border-zinc-800 p-3 text-[11px] font-mono text-zinc-200 overflow-x-auto">
                     {JSON.stringify(
                       bridgeConfigQuery.data?.suggested_orcapod_json ?? {
                         orcapod_url: "http://localhost:8000",
@@ -523,7 +523,7 @@ export function SettingsPage() {
                         )
                       )
                     }
-                    className="absolute top-2 right-2 p-1.5 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-300 cursor-pointer"
+                    className="absolute top-2 right-2 p-1.5 rounded-lg border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 cursor-pointer"
                     title="Copy JSON"
                   >
                     {copiedKey === "json" ? (
@@ -536,17 +536,17 @@ export function SettingsPage() {
               </div>
             </div>
 
-            <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3">
+            <div className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4 space-y-3">
               <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-                <Terminal className="w-4 h-4 text-cyan-400" />
+                <Terminal className="w-4 h-4 text-purple-400" />
                 2. Zero-Fork CLI &amp; Thin C++ AppImage Fork
               </h3>
               <div>
-                <p className="text-[11px] text-slate-400 mb-1">
-                  Send exported <code className="text-cyan-300">.3mf</code> /{" "}
-                  <code className="text-cyan-300">.stl</code> directly from any workstation (stdlib Python):
+                <p className="text-[11px] text-zinc-400 mb-1">
+                  Send exported <code className="text-purple-300">.3mf</code> /{" "}
+                  <code className="text-purple-300">.stl</code> directly from any workstation (stdlib Python):
                 </p>
-                <div className="rounded-xl bg-slate-950 border border-slate-800 p-2.5 flex items-center justify-between gap-2 text-[11px] font-mono text-slate-200">
+                <div className="rounded-xl bg-zinc-950 border border-zinc-800 p-2.5 flex items-center justify-between gap-2 text-[11px] font-mono text-zinc-200">
                   <span className="truncate">
                     {bridgeConfigQuery.data?.cli_command_example ??
                       "python3 scripts/send_to_orcapod.py --url http://localhost:8000 --auto-slice model.3mf"}
@@ -560,7 +560,7 @@ export function SettingsPage() {
                           "python3 scripts/send_to_orcapod.py --auto-slice model.3mf"
                       )
                     }
-                    className="p-1.5 rounded-lg border border-slate-700 hover:bg-slate-800 text-slate-300 cursor-pointer shrink-0"
+                    className="p-1.5 rounded-lg border border-zinc-700 hover:bg-zinc-800 text-zinc-300 cursor-pointer shrink-0"
                     title="Copy CLI command"
                   >
                     {copiedKey === "cli" ? (
@@ -573,26 +573,26 @@ export function SettingsPage() {
               </div>
 
               <div>
-                <p className="text-[11px] text-slate-400 mb-1">
+                <p className="text-[11px] text-zinc-400 mb-1">
                   Build Patched OrcaSlicer Linux AppImage (adds Plater &ldquo;Send to OrcaPod Farm&rdquo; hook):
                 </p>
-                <pre className="rounded-xl bg-slate-950 border border-slate-800 p-2.5 text-[11px] font-mono text-slate-300 overflow-x-auto">
+                <pre className="rounded-xl bg-zinc-950 border border-zinc-800 p-2.5 text-[11px] font-mono text-zinc-300 overflow-x-auto">
 {`./orcaslicer-fork/build_orcapod_appimage.sh v2.3.0`}
                 </pre>
               </div>
 
-              <div className="pt-2 border-t border-slate-800 space-y-2">
+              <div className="pt-2 border-t border-zinc-800 space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <p className="text-xs font-semibold text-white">
                       Test Live OrcaSlicer Ingest API
                     </p>
-                    <p className="text-[11px] text-slate-400">
-                      Posts a .3mf/.stl to <code className="text-cyan-300">POST /api/ingest/orcaslicer</code>{" "}
+                    <p className="text-[11px] text-zinc-400">
+                      Posts a .3mf/.stl to <code className="text-purple-300">POST /api/ingest/orcaslicer</code>{" "}
                       with auto-slice enabled.
                     </p>
                   </div>
-                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-semibold cursor-pointer shrink-0">
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold cursor-pointer shrink-0">
                     <Upload className="w-3.5 h-3.5" />
                     {testIngestMutation.isPending ? "Sending..." : "Upload Test .3mf"}
                     <input
@@ -631,16 +631,16 @@ export function SettingsPage() {
 
       {/* Add / Edit Printer Modal */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
-          <div className="w-full max-w-lg rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl overflow-hidden">
-            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/80 backdrop-blur-sm p-4">
+          <div className="w-full max-w-lg rounded-2xl border border-zinc-700 bg-zinc-900 shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-800">
               <h3 className="text-lg font-bold text-white">
                 {editingPrinter ? `Edit ${editingPrinter.name}` : "Add Printer to Farm"}
               </h3>
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+                className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -655,20 +655,20 @@ export function SettingsPage() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs text-slate-400 mb-1">Printer Name</label>
+                  <label className="block text-xs text-zinc-400 mb-1">Printer Name</label>
                   <input
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="e.g. Bambu H2S-01"
-                    className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
+                    className="w-full rounded-xl bg-zinc-950 border border-zinc-700 px-3 py-2 text-sm text-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-slate-400 mb-1">Hardware Template</label>
+                  <label className="block text-xs text-zinc-400 mb-1">Hardware Template</label>
                   <select
                     value={profileId}
                     onChange={(e) => onProfileSelect(Number(e.target.value))}
-                    className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
+                    className="w-full rounded-xl bg-zinc-950 border border-zinc-700 px-3 py-2 text-sm text-white"
                   >
                     {profiles.map((p) => (
                       <option key={p.id} value={p.id}>
@@ -681,11 +681,11 @@ export function SettingsPage() {
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-1">
-                  <label className="block text-xs text-slate-400 mb-1">Adapter</label>
+                  <label className="block text-xs text-zinc-400 mb-1">Adapter</label>
                   <select
                     value={adapterType}
                     onChange={(e) => setAdapterType(e.target.value as AdapterType)}
-                    className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
+                    className="w-full rounded-xl bg-zinc-950 border border-zinc-700 px-3 py-2 text-sm text-white"
                   >
                     {Object.entries(ADAPTER_LABELS).map(([k, label]) => (
                       <option key={k} value={k}>
@@ -695,49 +695,49 @@ export function SettingsPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs text-slate-400 mb-1">Host IP</label>
+                  <label className="block text-xs text-zinc-400 mb-1">Host IP</label>
                   <input
                     value={hostIp}
                     onChange={(e) => setHostIp(e.target.value)}
                     placeholder="192.168.1.105"
-                    className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
+                    className="w-full rounded-xl bg-zinc-950 border border-zinc-700 px-3 py-2 text-sm text-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-slate-400 mb-1">Port</label>
+                  <label className="block text-xs text-zinc-400 mb-1">Port</label>
                   <input
                     type="number"
                     value={port}
                     onChange={(e) => setPort(e.target.value)}
                     placeholder="Auto"
-                    className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
+                    className="w-full rounded-xl bg-zinc-950 border border-zinc-700 px-3 py-2 text-sm text-white"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-3 gap-3 items-end">
                 <div>
-                  <label className="block text-xs text-slate-400 mb-1">Nozzle (mm)</label>
+                  <label className="block text-xs text-zinc-400 mb-1">Nozzle (mm)</label>
                   <input
                     type="number"
                     step="0.1"
                     value={nozzleDiameter}
                     onChange={(e) => setNozzleDiameter(e.target.value)}
-                    className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
+                    className="w-full rounded-xl bg-zinc-950 border border-zinc-700 px-3 py-2 text-sm text-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-slate-400 mb-1">Filament Slots</label>
+                  <label className="block text-xs text-zinc-400 mb-1">Filament Slots</label>
                   <input
                     type="number"
                     min={1}
                     max={32}
                     value={slotCount}
                     onChange={(e) => setSlotCount(e.target.value)}
-                    className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
+                    className="w-full rounded-xl bg-zinc-950 border border-zinc-700 px-3 py-2 text-sm text-white"
                   />
                 </div>
-                <label className="inline-flex items-center gap-2 py-2 text-xs text-slate-200 cursor-pointer">
+                <label className="inline-flex items-center gap-2 py-2 text-xs text-zinc-200 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={hardenedNozzle}
@@ -749,7 +749,7 @@ export function SettingsPage() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs text-slate-400 mb-1">
+                  <label className="block text-xs text-zinc-400 mb-1">
                     Access Code / Token {editingPrinter?.has_credentials ? "(leave blank to keep)" : ""}
                   </label>
                   <input
@@ -757,48 +757,48 @@ export function SettingsPage() {
                     value={accessCode}
                     onChange={(e) => setAccessCode(e.target.value)}
                     placeholder="LAN Access Code / API Token"
-                    className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
+                    className="w-full rounded-xl bg-zinc-950 border border-zinc-700 px-3 py-2 text-sm text-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-slate-400 mb-1">Serial / Mainboard ID</label>
+                  <label className="block text-xs text-zinc-400 mb-1">Serial / Mainboard ID</label>
                   <input
                     value={serialNumber}
                     onChange={(e) => setSerialNumber(e.target.value)}
                     placeholder="Optional (Bambu / SDCP)"
-                    className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
+                    className="w-full rounded-xl bg-zinc-950 border border-zinc-700 px-3 py-2 text-sm text-white"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs text-slate-400 mb-1">
+                <label className="block text-xs text-zinc-400 mb-1">
                   Camera Stream URL (optional override)
                 </label>
                 <input
                   value={cameraUrl}
                   onChange={(e) => setCameraUrl(e.target.value)}
                   placeholder="Auto-detected for Moonraker / Bambu / Elegoo, or enter custom URL"
-                  className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
+                  className="w-full rounded-xl bg-zinc-950 border border-zinc-700 px-3 py-2 text-sm text-white"
                 />
               </div>
 
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Notes</label>
+                <label className="block text-xs text-zinc-400 mb-1">Notes</label>
                 <input
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   placeholder="Optional bay number or hardware notes"
-                  className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-white"
+                  className="w-full rounded-xl bg-zinc-950 border border-zinc-700 px-3 py-2 text-sm text-white"
                 />
               </div>
             </div>
 
-            <div className="flex justify-end gap-2 px-5 py-4 border-t border-slate-800 bg-slate-950/50">
+            <div className="flex justify-end gap-2 px-5 py-4 border-t border-zinc-800 bg-zinc-950/50">
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
-                className="px-4 py-2 rounded-xl border border-slate-700 text-sm text-slate-300 hover:bg-slate-800 cursor-pointer"
+                className="px-4 py-2 rounded-xl border border-zinc-700 text-sm text-zinc-300 hover:bg-zinc-800 cursor-pointer"
               >
                 Cancel
               </button>
@@ -806,7 +806,7 @@ export function SettingsPage() {
                 type="button"
                 disabled={saveMutation.isPending || !name.trim()}
                 onClick={() => saveMutation.mutate()}
-                className="px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-sm cursor-pointer disabled:opacity-50"
+                className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-semibold text-sm cursor-pointer disabled:opacity-50"
               >
                 {saveMutation.isPending ? "Saving..." : editingPrinter ? "Save Changes" : "Create Printer"}
               </button>

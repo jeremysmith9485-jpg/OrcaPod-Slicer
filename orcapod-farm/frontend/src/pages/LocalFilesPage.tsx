@@ -190,7 +190,7 @@ export function LocalFilesPage() {
           <h2 className="text-2xl font-bold tracking-tight text-white">
             Local Files &amp; Remote Start
           </h2>
-          <p className="text-sm text-slate-400 mt-0.5">
+          <p className="text-sm text-zinc-400 mt-0.5">
             Stage files onto printer storage, sync existing files from printers, and launch prints with Matrix &amp; bed-clear guards.
           </p>
         </div>
@@ -199,7 +199,7 @@ export function LocalFilesPage() {
           <select
             value={selectedCategory}
             onChange={(e) => setSelectedCategory(e.target.value)}
-            className="rounded-xl bg-slate-900 border border-slate-700 px-3.5 py-2 text-sm text-white"
+            className="rounded-xl bg-zinc-900 border border-zinc-700 px-3.5 py-2 text-sm text-white"
           >
             <option value="">All Categories</option>
             <option value="__uncategorized__">Uncategorized</option>
@@ -215,7 +215,7 @@ export function LocalFilesPage() {
             onChange={(e) =>
               setSelectedPrinterId(e.target.value ? Number(e.target.value) : undefined)
             }
-            className="rounded-xl bg-slate-900 border border-slate-700 px-3.5 py-2 text-sm text-white"
+            className="rounded-xl bg-zinc-900 border border-zinc-700 px-3.5 py-2 text-sm text-white"
           >
             <option value="">All Printers ({printers.length})</option>
             {printers.map((p) => (
@@ -229,9 +229,9 @@ export function LocalFilesPage() {
             type="button"
             disabled={syncMutation.isPending || printers.length === 0}
             onClick={() => syncMutation.mutate()}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-slate-700 bg-slate-900 hover:bg-slate-800 text-sm font-medium text-slate-200 cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 text-sm font-medium text-zinc-200 cursor-pointer disabled:opacity-50"
           >
-            <RefreshCw className={`w-4 h-4 text-cyan-400 ${syncMutation.isPending ? "animate-spin" : ""}`} />
+            <RefreshCw className={`w-4 h-4 text-purple-400 ${syncMutation.isPending ? "animate-spin" : ""}`} />
             Sync Printer Storage
           </button>
         </div>
@@ -253,8 +253,8 @@ export function LocalFilesPage() {
             onClick={() => setStatusFilter(id)}
             className={`px-3 py-1.5 rounded-full text-xs font-medium border cursor-pointer ${
               statusFilter === id
-                ? "border-cyan-500 bg-cyan-500/20 text-cyan-300"
-                : "border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-600"
+                ? "border-purple-500 bg-purple-500/20 text-purple-300"
+                : "border-zinc-700 bg-zinc-950 text-zinc-300 hover:border-zinc-600"
             }`}
           >
             {label}
@@ -274,12 +274,12 @@ export function LocalFilesPage() {
       )}
 
       {filesQuery.isLoading ? (
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-10 text-center text-sm text-slate-400">
+        <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-10 text-center text-sm text-zinc-400">
           Loading staged files...
         </div>
       ) : files.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-slate-800 p-10 text-center text-sm text-slate-400 space-y-2">
-          <FolderOpen className="w-7 h-7 mx-auto text-slate-500" />
+        <div className="rounded-2xl border border-dashed border-zinc-800 p-10 text-center text-sm text-zinc-400 space-y-2">
+          <FolderOpen className="w-7 h-7 mx-auto text-zinc-500" />
           <p>
             No matching files found. Slice a model on <strong>Slice &amp; Stage</strong> or click{" "}
             <strong>Sync Printer Storage</strong> to discover files already on your printers.
@@ -306,20 +306,20 @@ export function LocalFilesPage() {
             return (
               <div
                 key={file.id}
-                className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 flex flex-col justify-between gap-3"
+                className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-4 flex flex-col justify-between gap-3"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <HardDrive className="w-4 h-4 text-cyan-400 shrink-0" />
+                      <HardDrive className="w-4 h-4 text-purple-400 shrink-0" />
                       <h3 className="font-semibold text-white text-sm truncate">
                         {file.printer_name}
                       </h3>
                     </div>
-                    <p className="text-xs text-slate-200 font-mono truncate mt-1">
+                    <p className="text-xs text-zinc-200 font-mono truncate mt-1">
                       {file.artifact_filename}
                     </p>
-                    <p className="text-[11px] text-slate-400 mt-0.5 truncate">
+                    <p className="text-[11px] text-zinc-400 mt-0.5 truncate">
                       {ADAPTER_LABELS[file.adapter_type] ?? file.adapter_type} • {file.remote_path}
                     </p>
                   </div>
@@ -330,7 +330,7 @@ export function LocalFilesPage() {
                       file.upload_status === "uploaded" ||
                       file.upload_status === "on_printer"
                         ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
-                        : "bg-cyan-500/15 text-cyan-300 border-cyan-500/30"
+                        : "bg-purple-500/15 text-purple-300 border-purple-500/30"
                     }`}
                   >
                     {file.upload_status === "exported_sd"
@@ -344,20 +344,20 @@ export function LocalFilesPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span className="inline-flex items-center gap-1 text-slate-300">
-                    <Clock className="w-3.5 h-3.5 text-slate-400" />
+                  <span className="inline-flex items-center gap-1 text-zinc-300">
+                    <Clock className="w-3.5 h-3.5 text-zinc-400" />
                     {formatDuration(file.estimated_seconds)}
                   </span>
                   {file.filament_grams !== null && (
-                    <span className="text-slate-400">• {file.filament_grams}g</span>
+                    <span className="text-zinc-400">• {file.filament_grams}g</span>
                   )}
                   {file.target_material && (
-                    <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-200">
+                    <span className="px-2 py-0.5 rounded bg-zinc-800 text-zinc-200">
                       {file.target_material}
                     </span>
                   )}
                   {file.category && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-purple-500/15 text-purple-300 border border-purple-500/30">
                       <Folder className="w-3 h-3" />
                       {file.category}
                     </span>
@@ -377,7 +377,7 @@ export function LocalFilesPage() {
                 </div>
 
                 {/* Actions Footer */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-800/80">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-zinc-800/80">
                   <div className="flex flex-wrap items-center gap-2">
                     {multiSlot && printer && (
                       <select
@@ -388,7 +388,7 @@ export function LocalFilesPage() {
                             [file.id]: Number(e.target.value),
                           }))
                         }
-                        className="rounded-lg bg-slate-950 border border-slate-700 px-2 py-1 text-xs text-white"
+                        className="rounded-lg bg-zinc-950 border border-zinc-700 px-2 py-1 text-xs text-white"
                       >
                         {printer.slots.map((s) => (
                           <option key={s.id} value={s.slot_index}>
@@ -404,7 +404,7 @@ export function LocalFilesPage() {
                         type="button"
                         disabled={pushMutation.isPending}
                         onClick={() => pushMutation.mutate(file.id)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 text-xs font-medium cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-purple-500/40 bg-purple-500/10 hover:bg-purple-500/20 text-purple-300 text-xs font-medium cursor-pointer"
                       >
                         <Upload className="w-3.5 h-3.5" /> Push to Printer
                       </button>
@@ -414,7 +414,7 @@ export function LocalFilesPage() {
                       type="button"
                       disabled={startMutation.isPending}
                       onClick={() => handleStartClick(file)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-semibold cursor-pointer disabled:opacity-50"
                     >
                       <Play className="w-3.5 h-3.5" />
                       {file.adapter_type === "manual_sd" ? "Start Manual Run" : "Start Print"}
@@ -433,14 +433,14 @@ export function LocalFilesPage() {
                               title: `Settings Verification — ${file.printer_name}`,
                             })
                           }
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-700 bg-slate-950 hover:bg-slate-800 text-[11px] text-indigo-300 cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-zinc-700 bg-zinc-950 hover:bg-zinc-800 text-[11px] text-purple-300 cursor-pointer"
                           title="Inspect sliced settings carried over from OrcaSlicer"
                         >
                           <SlidersHorizontal className="w-3 h-3" /> Settings
                         </button>
                         <a
                           href={api.artifactDownloadUrl(file.artifact_id)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-cyan-300 hover:bg-slate-800"
+                          className="p-1.5 rounded-lg text-zinc-400 hover:text-purple-300 hover:bg-zinc-800"
                           title="Download file"
                         >
                           <Download className="w-4 h-4" />
@@ -455,7 +455,7 @@ export function LocalFilesPage() {
                           deleteMutation.mutate(file.id);
                         }
                       }}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-800 cursor-pointer"
+                      className="p-1.5 rounded-lg text-zinc-400 hover:text-rose-400 hover:bg-zinc-800 cursor-pointer"
                       title="Delete file"
                     >
                       <Trash2 className="w-4 h-4" />
