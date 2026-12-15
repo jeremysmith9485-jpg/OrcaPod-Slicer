@@ -162,14 +162,14 @@ export function SettingsInspectorModal({ target, onClose }: SettingsInspectorMod
                     className={`rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 ${
                       artifactQuery.data.matched_count === artifactQuery.data.compared_count &&
                       artifactQuery.data.compared_count > 0
-                        ? "border-emerald-500/40 bg-emerald-500/10"
+                        ? "border-purple-500/40 bg-purple-500/10"
                         : "border-amber-500/40 bg-amber-500/10"
                     }`}
                   >
                     <div className="flex items-center gap-2.5">
                       {artifactQuery.data.matched_count === artifactQuery.data.compared_count &&
                       artifactQuery.data.compared_count > 0 ? (
-                        <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+                        <CheckCircle2 className="w-5 h-5 text-purple-400 shrink-0" />
                       ) : (
                         <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0" />
                       )}
@@ -230,7 +230,7 @@ export function SettingsInspectorModal({ target, onClose }: SettingsInspectorMod
                                 </div>
                                 <div className="col-span-1 flex justify-end">
                                   {row.matched ? (
-                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[10px] font-semibold">
+                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-300 text-[10px] font-semibold">
                                       Match
                                     </span>
                                   ) : (

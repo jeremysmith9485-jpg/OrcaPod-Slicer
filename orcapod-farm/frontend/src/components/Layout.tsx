@@ -81,7 +81,7 @@ export function Layout({
                 <WifiOff className="w-3.5 h-3.5" /> Offline
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1.5 text-emerald-400 font-medium">
+              <span className="inline-flex items-center gap-1.5 text-purple-400 font-medium">
                 <Wifi className="w-3.5 h-3.5" /> Online
               </span>
             )}
@@ -100,7 +100,7 @@ export function Layout({
                 <span>OrcaSlicer CLI</span>
                 <span
                   className={
-                    health.orcaslicer_detected ? "text-emerald-400 font-medium" : "text-amber-400"
+                    health.orcaslicer_detected ? "text-purple-400 font-medium" : "text-amber-400"
                   }
                 >
                   {health.orcaslicer_detected ? "Detected" : "Not Found"}
@@ -129,7 +129,7 @@ export function Layout({
             <WifiOff className="w-3.5 h-3.5" /> Offline
           </span>
         ) : (
-          <span className="inline-flex items-center gap-1 text-xs text-emerald-400">
+          <span className="inline-flex items-center gap-1 text-xs text-purple-400">
             <Wifi className="w-3.5 h-3.5" /> Connected
           </span>
         )}

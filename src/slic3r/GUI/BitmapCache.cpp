@@ -355,6 +355,7 @@ wxBitmap* BitmapCache::load_svg(const std::string &bitmap_name, unsigned target_
         replaces["\"#909090\""] = "\"#FFFFFF\"";
         replaces["\"#00FF00\""] = "\"#FF0000\"";
         replaces["\"#009688\""] = "\"#9333EA\"";
+        replaces["\"#7C3AED\""] = "\"#9333EA\"";
         replaces["\"#F1F1F1\""] = "\"#36363B\"";
         replaces["#DBDBDB"] = "#4A4A51"; // ORCA border color
         replaces["#F0F0F1"] = "#333337"; // ORCA disabled background color
@@ -363,12 +364,17 @@ wxBitmap* BitmapCache::load_svg(const std::string &bitmap_name, unsigned target_
         replaces["#949494"] = "#7C8282"; // ORCA replace icon line color for light theme
     }
 
-    if (strstr(bitmap_name.c_str(), "toggle_on") != NULL && dark_mode) // ORCA only replace color of toggle button
+    if (strstr(bitmap_name.c_str(), "toggle_on") != NULL && dark_mode) { // ORCA only replace color of toggle button
         replaces["#009688"] = "#7C3AED";
+        replaces["#7C3AED"] = "#7C3AED";
+        replaces["\"#7C3AED\""] = "\"#7C3AED\"";
+    }
 
     if (!new_color.empty()) {
         replaces["\"#009688\""] = "\"" + new_color + "\"";
         replaces["#009688"] = new_color;
+        replaces["\"#7C3AED\""] = "\"" + new_color + "\"";
+        replaces["#7C3AED"] = new_color;
     }
 
      NSVGimage *image = nullptr;
@@ -589,9 +595,10 @@ bool BitmapCache::load_from_svg_file_change_color(const std::string &filename, u
     unsigned int change_color = nsvg__parseColorHex(temp_color);
     change_color |= (unsigned int) (1.0f * 255) << 24; // opacity
     unsigned int green_color = 0xFF889600; // #009688
+    unsigned int purple_color = 0xFFED3A7C; // #7C3AED
     for (NSVGshape* shape = image->shapes; shape != nullptr; shape = shape->next) {
-        // find green color
-        if (shape->fill.color == green_color) {
+        // find accent color
+        if (shape->fill.color == green_color || shape->fill.color == purple_color) {
             shape->fill.color = change_color;
         }
     }

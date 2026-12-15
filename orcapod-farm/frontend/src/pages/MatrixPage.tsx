@@ -118,7 +118,7 @@ export function MatrixPage({ onNavigate }: MatrixPageProps) {
             <p className="text-xs text-zinc-400">Fleet Printers</p>
             <p className="text-2xl font-bold text-white mt-1">
               {summary.total_printers}
-              <span className="text-xs font-normal text-emerald-400 ml-2">
+              <span className="text-xs font-normal text-purple-400 ml-2">
                 {summary.ready_printers} bed-clear
               </span>
             </p>
@@ -140,7 +140,7 @@ export function MatrixPage({ onNavigate }: MatrixPageProps) {
             <p className="text-xs text-zinc-400">Low Spool Alerts (&lt;{threshold}g)</p>
             <p
               className={`text-2xl font-bold mt-1 ${
-                summary.low_stock_slots > 0 ? "text-amber-400" : "text-emerald-400"
+                summary.low_stock_slots > 0 ? "text-amber-400" : "text-purple-400"
               }`}
             >
               {summary.low_stock_slots}
@@ -215,7 +215,7 @@ export function MatrixPage({ onNavigate }: MatrixPageProps) {
                 onClick={() => setOnlyReady((v) => !v)}
                 className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-medium cursor-pointer transition-colors ${
                   onlyReady
-                    ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-300"
+                    ? "border-purple-500/60 bg-purple-500/15 text-purple-300"
                     : "border-zinc-700 bg-zinc-950 text-zinc-300 hover:border-zinc-600"
                 }`}
               >
@@ -346,7 +346,7 @@ export function MatrixPage({ onNavigate }: MatrixPageProps) {
                         title="Toggle bed-clear safety status"
                         className={`shrink-0 px-2.5 py-1 rounded-full text-[11px] font-medium border cursor-pointer ${
                           printer.bed_clear
-                            ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                            ? "border-purple-500/40 bg-purple-500/10 text-purple-300"
                             : "border-amber-500/40 bg-amber-500/15 text-amber-300"
                         }`}
                       >

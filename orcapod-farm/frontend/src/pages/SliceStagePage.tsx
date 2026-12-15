@@ -392,7 +392,7 @@ export function SliceStagePage() {
           <span
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border ${
               health?.orcaslicer_detected
-                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                ? "border-purple-500/30 bg-purple-500/10 text-purple-300"
                 : "border-amber-500/30 bg-amber-500/10 text-amber-300"
             }`}
           >
@@ -932,7 +932,7 @@ export function SliceStagePage() {
           {preview && (
             <div className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-3 flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 font-semibold">
+                <span className="px-2.5 py-1 rounded-lg bg-purple-500/15 text-purple-300 font-semibold">
                   {preview.matched_count} Capable
                 </span>
                 <span className="px-2.5 py-1 rounded-lg bg-zinc-800 text-zinc-300">
@@ -1032,7 +1032,7 @@ export function SliceStagePage() {
                           {item.printer_name}
                         </span>
                         {item.capable ? (
-                          <span className="inline-flex items-center gap-1 text-[11px] text-emerald-400 shrink-0">
+                          <span className="inline-flex items-center gap-1 text-[11px] text-purple-400 shrink-0">
                             <CheckCircle2 className="w-3.5 h-3.5" /> Capable
                           </span>
                         ) : (
@@ -1057,7 +1057,7 @@ export function SliceStagePage() {
                           </span>
                         )}
                         {item.filament_loaded && (
-                          <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300">
+                          <span className="px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-300">
                             {material} Loaded
                           </span>
                         )}
@@ -1163,7 +1163,7 @@ export function SliceStagePage() {
                     <span
                       className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${
                         batch.status === "completed"
-                          ? "bg-emerald-500/15 text-emerald-300"
+                          ? "bg-purple-500/15 text-purple-300"
                           : batch.status === "failed"
                           ? "bg-rose-500/15 text-rose-300"
                           : batch.status === "partial_failure"
@@ -1364,7 +1364,7 @@ export function SliceStagePage() {
                         <p
                           className={`text-[10px] truncate ${
                             art.target_printer_names.length > 1
-                              ? "text-emerald-300 font-medium"
+                              ? "text-purple-300 font-medium"
                               : "text-zinc-400"
                           }`}
                           title={art.target_printer_names.join(", ")}
@@ -1434,7 +1434,7 @@ export function SliceStagePage() {
                       title={`${ADAPTER_LABELS[sf.adapter_type] ?? sf.adapter_type}: ${sf.remote_path}`}
                       className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] ${
                         sf.upload_status === "exported_sd"
-                          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                          ? "border-purple-500/30 bg-purple-500/10 text-purple-300"
                           : "border-zinc-700 bg-zinc-950 text-zinc-300"
                       }`}
                     >

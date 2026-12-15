@@ -55,6 +55,8 @@ static std::map<wxColour, wxColour> gDarkColors{
     // OrcaPod
     {"#BFE1DE", "#32224E"}, // Dropdown checked item background color > OrcaPod dark purple tint
     {"#E5F0EE", "#261D38"}, // Combo / Dropdown focused background color > OrcaPod dark purple tint
+    {"#EDE9FE", "#332350"}, // Dropdown checked item background color (direct purple light key)
+    {"#F5F3FF", "#271E3A"}, // Combo / Dropdown focused background color (direct purple light key)
 };
 
 static const std::map<wxColour, wxColour> gLightBrandColors{

@@ -72,7 +72,7 @@ function statusBadge(card: PrinterMonitorCard) {
   }
   return {
     label: "Idle & Ready",
-    cls: "bg-emerald-500/15 text-emerald-300 border-emerald-500/35",
+    cls: "bg-purple-500/15 text-purple-300 border-purple-500/35",
     icon: CheckCircle2,
   };
 }
@@ -186,7 +186,7 @@ export function MonitorPage({ onNavigate }: MonitorPageProps) {
           <span
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border ${
               wsConnected
-                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                ? "border-purple-500/30 bg-purple-500/10 text-purple-300"
                 : "border-zinc-700 bg-zinc-900 text-zinc-400"
             }`}
           >
@@ -214,7 +214,7 @@ export function MonitorPage({ onNavigate }: MonitorPageProps) {
           </div>
           <div className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3.5">
             <p className="text-xs text-zinc-400">Idle &amp; Bed Clear</p>
-            <p className="text-2xl font-bold text-emerald-400 mt-0.5">{summary.idle_ready}</p>
+            <p className="text-2xl font-bold text-purple-400 mt-0.5">{summary.idle_ready}</p>
           </div>
           <div className="rounded-2xl border border-zinc-800 bg-zinc-900/70 p-3.5">
             <p className="text-xs text-zinc-400">Needs Bed Clear</p>
@@ -400,7 +400,7 @@ export function MonitorPage({ onNavigate }: MonitorPageProps) {
                         onClick={() =>
                           controlMutation.mutate({ printerId: printer.id, action: "resume" })
                         }
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 text-xs font-medium cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-purple-500/15 hover:bg-purple-500/25 text-purple-300 text-xs font-medium cursor-pointer"
                       >
                         <Play className="w-3.5 h-3.5" /> Resume
                       </button>
@@ -439,7 +439,7 @@ export function MonitorPage({ onNavigate }: MonitorPageProps) {
                             action: "complete_manual",
                           })
                         }
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 text-xs font-medium cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-purple-500/15 hover:bg-purple-500/25 text-purple-300 text-xs font-medium cursor-pointer"
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" /> Finish Manual Print
                       </button>
@@ -458,7 +458,7 @@ export function MonitorPage({ onNavigate }: MonitorPageProps) {
                     className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ml-auto ${
                       printer.bed_clear
                         ? "bg-zinc-800 hover:bg-zinc-700 text-zinc-200"
-                        : "bg-emerald-500 hover:bg-emerald-400 text-zinc-950"
+                        : "bg-purple-600 hover:bg-purple-500 text-white"
                     }`}
                   >
                     {printer.bed_clear ? "Mark Needs Clear" : "Confirm Bed Clear"}

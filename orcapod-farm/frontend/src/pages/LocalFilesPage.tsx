@@ -263,7 +263,7 @@ export function LocalFilesPage() {
       </div>
 
       {feedbackMsg && (
-        <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-sm text-emerald-300">
+        <div className="rounded-xl border border-purple-500/40 bg-purple-500/10 px-4 py-2.5 text-sm text-purple-300">
           {feedbackMsg}
         </div>
       )}
@@ -329,7 +329,7 @@ export function LocalFilesPage() {
                       file.upload_status === "exported_sd" ||
                       file.upload_status === "uploaded" ||
                       file.upload_status === "on_printer"
-                        ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                        ? "bg-purple-500/15 text-purple-300 border-purple-500/30"
                         : "bg-purple-500/15 text-purple-300 border-purple-500/30"
                     }`}
                   >
@@ -363,7 +363,7 @@ export function LocalFilesPage() {
                     </span>
                   )}
                   {ready ? (
-                    <span className="inline-flex items-center gap-1 text-emerald-400">
+                    <span className="inline-flex items-center gap-1 text-purple-400">
                       <CheckCircle2 className="w-3.5 h-3.5" /> Ready
                     </span>
                   ) : (
@@ -414,7 +414,7 @@ export function LocalFilesPage() {
                       type="button"
                       disabled={startMutation.isPending}
                       onClick={() => handleStartClick(file)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
                     >
                       <Play className="w-3.5 h-3.5" />
                       {file.adapter_type === "manual_sd" ? "Start Manual Run" : "Start Print"}
