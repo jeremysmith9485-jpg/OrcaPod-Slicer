@@ -10375,11 +10375,14 @@ void GUI_App::associate_files(std::wstring extend)
     std::wstring reg_base = L"Software\\Classes";
     std::wstring reg_extension = reg_base + L"\\." + extend;
     std::wstring reg_prog_id = reg_base + L"\\" + prog_id;
+    std::wstring reg_prog_id_icon = reg_prog_id + L"\\DefaultIcon";
     std::wstring reg_prog_id_command = reg_prog_id + L"\\Shell\\Open\\Command";
+    std::wstring prog_icon = prog_path + L",0";
 
     bool is_new = false;
     is_new |= set_into_win_registry(HKEY_CURRENT_USER, reg_extension.c_str(), prog_id.c_str());
     is_new |= set_into_win_registry(HKEY_CURRENT_USER, reg_prog_id.c_str(), prog_desc.c_str());
+    is_new |= set_into_win_registry(HKEY_CURRENT_USER, reg_prog_id_icon.c_str(), prog_icon.c_str());
     is_new |= set_into_win_registry(HKEY_CURRENT_USER, reg_prog_id_command.c_str(), prog_command.c_str());
     if (is_new)
         // notify Windows only when any of the values gets changed
